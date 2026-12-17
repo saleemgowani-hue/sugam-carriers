@@ -1,0 +1,70 @@
+SUGAM CARRIERS - VOICE LR
+SN Softech Solutions  (Smart Software Solutions for Growing Businesses)
+
+Bolkar (voice se) LR, PDF, Bill, Register aur Reports - LR aur Bill Sugam Carriers ke apne format mein.
+
+SUGAM CARRIERS KE LIYE KYA ALAG HAI
+- LR (Consignment Note) bilkul Sugam ke gulabi LR jaisa: JAI MATA DI, Subject to Raipur Jurisdiction, PAN, logo,
+  SUGAM CARRIERS (orange), (FLEET OWNERS, TRANSPORT CONTRACTORS), address, Email, CAUTION, CONSIGNMENT NOTE (No./Date),
+  INSURANCE box, NOTICE, "Service Tax will be paid by CONSIGNOR / CONSIGNEE", AT OWNER'S RISK. A4 landscape.
+- Naye details: Mob. 91835-28778, Email splraipur@gmail.com. GSTIN cancel hai isliye LR/bill par GSTIN nahi chhapta.
+  Bank details bhi kati hui thi, isliye nahi chhapti (Company Details mein bharne par hi chhapengi).
+- DRIVER KA NAAM aur DRIVER MOBILE: LR form mein naye box, LR par Truck No. ke neeche chhapte hain. Voice mein bolein:
+  "driver Ramesh, mobile 98765 43210".
+- Consignor / Consignee ke neeche doosri line (city/address) + GSTIN - jaise LR mein. Ek baar daalne par yaad rehta hai.
+- Table: Packages | Method of Packing | Description | Weight Actual / Charged | Rate Per MT | Freight To pay/TBB/Paid
+  Right side: Freight, St. Charges, Gen. Charges, TOTAL, Advance, BALANCE (apne aap jodta hai).
+- To pay / TBB / Paid aur Consignor / Consignee - jo chuna ho us par LR mein gol ghera lagta hai.
+- Insurance (khud chunein): "Insure nahi kiya" / "Insure kiya hai" + Company, Policy No., Date, Risk.
+- Footer: Invoice No., Value, QR, "For, SUGAM CARRIERS", Signature of Booking Official.
+- LR PDF mein 4 copy (4 page): Consignee, Consignor, Driver, Transporter. Form mein kam kar sakte hain.
+- Naya logo (SC) zip mein hai: logo.png. Badalna ho to Company Details tab se.
+- Seal/signature abhi nahi hai. Company Details > "Seal + signature" mein mohar ki photo daalein to LR aur bill dono par lagegi.
+- Supabase (online) mein table ka naam: lr_sugam (SUPABASE_SETUP.txt dekhein).
+
+BILL (Sugam ka peela bill format)
+- Menu "🧾 Bill", ya LR form / Saved LR mein "🧾 Is LR ka Bill banayein".
+- Bill: M/s (party + city), BILL No., Date, table S.No | BILTY NO. | WEIGHT | RATE | AMOUNT | HALTING | Total,
+  neeche "Ex. Raipur to Angul / Truck No - ..." ki line, TOTAL, AMT. RECD., Rupees (shabdon mein), For, SUGAM CARRIERS.
+- Ek bill mein ek se zyada bilty: "Is bill mein doosri bilty jodein" se doosri saved LR chunein (max 6), ya khaali line jodein.
+- Halting alag box mein. Total = Amount + Halting. AMT. RECD. bharein to "Saved Bills" mein baaki paisa dikhta hai.
+- GST nahi (GSTIN cancel). Party ka GSTIN ho to M/s ke saath chhap jaata hai.
+
+LR / BILL NUMBER
+- Company Details > "Agla LR number kahan se shuru ho" mein apna agla number daalein (jaise 4991). Uske baad apne aap badhta hai.
+- Bill ke liye "Agla bill number kahan se shuru ho" (jaise 3864).
+
+RANGEEN KAAGAZ (optional)
+- Company Details mein tick karein to LR gulabi aur bill peele kaagaz jaisa chhapta hai. Default safed (syahi bachti hai).
+
+LAPTOP PAR CHALANE KE STEPS (Windows)
+1. Python 3.10+ install karein (python.org) - "Add Python to PATH" zaroor tick karein.
+2. Is ZIP ko extract karein.
+3. run.bat par double-click karein.
+   - Pehli baar internet chahiye (libraries install hongi, 2-5 minute).
+   - Notepad khulega: .streamlit\secrets.toml mein GEMINI_API_KEY daalein, save karein.
+4. Browser mein http://localhost:8501 khulega. Pehli baar password banayein.
+
+DESKTOP SHORTCUT
+- VoiceLR folder mein "Shortcut to Desktop.bat" par double-click karein. Desktop par "Sugam Voice LR" ka icon ban jaayega.
+
+PHONE SE CHALANE KE LIYE (same WiFi)
+- Laptop ka IP dekhein (cmd mein: ipconfig), phir phone Chrome mein  http://LAPTOP-IP:8501
+- Plain http par phone ka mic block ho sakta hai. Phone mic ke liye online (HTTPS) Streamlit Cloud version use karein.
+
+STREAMLIT CLOUD PAR LE JANE KE LIYE
+- Saari files (secrets.toml chhodkar) GitHub par daalein, secrets Streamlit Cloud ke Settings > Secrets mein paste karein.
+- LR online surakshit rakhne ke liye Supabase: SUPABASE_SETUP.txt (table: lr_sugam).
+- Bill wala hissa band karna ho to Secrets mein: BILL_ENABLED = false
+
+BAAKI SAB PEHLE JAISA
+- Mic / voice file / type -> AI se form -> edit -> Save -> PDF (4 copy) -> WhatsApp (setup ho to) -> Print.
+- Saved LR: search, edit, PDF dobara, print. Duplicate LR number par warning.
+- QR: LR aur bill par QR. Company Details mein "App ka online link" daalne par scan karte hi wahi LR/bill khulta hai.
+- 📒 LR Register (Excel), 📊 Reports (Day-wise / Month-wise Excel), 🗂️ Saved Bills, 🔐 Password.
+- LR Hindi (Devanagari) mein bhi: form mein "हिन्दी" chunein.
+- PDF file ka naam: Consignor + LR number + date.
+
+UPDATE KAISE KAREIN
+- Purane folder mein sirf app.py badlein. lr.db (saved LR + company details), .streamlit\secrets.toml,
+  logo.png aur seal.png ko mat chhedein.

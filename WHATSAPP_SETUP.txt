@@ -1,0 +1,32 @@
+WHATSAPP PAR PDF APNE AAP BHEJNA - SETUP (ek baar)
+
+KYA HOGA
+LR ka "PDF + WhatsApp" button dabate hi PDF download bhi hoga aur WhatsApp number (Company Details tab ke WA_TO,
+default 919183528778) par chala bhi jayega. Result app mein hare/laal message mein dikhta hai.
+
+ZAROORI SHARTEN (Meta ke niyam)
+- Ye WhatsApp ka official Business API (Cloud API) hai. Bhejne wala number ek ALAG business number hona chahiye
+  jo API par register ho. Aapka normal WhatsApp number (jaise 9183528778) agar app mein chalta hai to wo
+  API par register nahi ho sakta jab tak WhatsApp app se hata na diya jaye. Bhejne wala aur paane wala number alag rakhein.
+- Samne wale ne pichhle 24 ghante mein aapke business number ko message kiya ho to PDF seedha jaata hai.
+  Warna "approved template" chahiye (neeche). Isliye template banana behtar hai.
+- Meta template messages ke paise leta hai (chhota amount per message).
+
+STEPS
+1. business.facebook.com par Business account banayein -> developers.facebook.com par App banayein -> WhatsApp add karein.
+2. WhatsApp > API Setup se "Phone number ID" nikalein (WA_PHONE_ID).
+3. System User banakar permanent Access Token banayein (WA_TOKEN).
+   Test ke liye Meta ka free test number milta hai, jo sirf aapke verify kiye 5 numbers par bhej sakta hai.
+4. Template banayein (WhatsApp Manager > Message templates):
+   - Naam: lr_pdf   Category: Utility   Language: English (en)
+   - Header: Document (sample PDF lagayein)
+   - Body: "Aapka LR taiyar hai: {{1}}"   (sirf ek variable {{1}})
+   Approval ke baad WA_TEMPLATE = "lr_pdf" rakhein.
+5. Ye teen cheezein secrets mein daalein (laptop: .streamlit\secrets.toml, Streamlit Cloud: Settings > Secrets):
+   WA_TOKEN, WA_PHONE_ID, WA_TEMPLATE (aur WA_LANG = "en")
+6. App dobara chalayein. LR form mein "PDF + WhatsApp" button dikhega.
+
+DHYAN
+- Token kabhi GitHub par mat daalein, sirf secrets mein.
+- Galat number par chala gaya to wapas nahi aata; WA_TO ek baar check kar lein.
+- Error aaye to message mein Meta ka karan likha aata hai, wo mujhe bhej dein.

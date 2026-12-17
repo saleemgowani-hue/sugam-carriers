@@ -1,0 +1,32 @@
+LR ONLINE SURAKSHIT RAKHNE KE LIYE (Supabase - free)
+=====================================================
+Laptop par app LR ko lr.db file mein rakhti hai, wahan kuch karna nahi hai.
+Streamlit Cloud par file har restart / GitHub update par mit jaati hai, isliye online ke liye ye ek baar setup karein:
+
+1. supabase.com par free account banayein > New project (naam: voicelr, koi password rakhein).
+2. Project khulne par left menu mein "SQL Editor" > New query mein ye paste karke Run karein:
+
+   create table if not exists lr_sugam (
+     lr_no text primary key,
+     data text not null,
+     updated timestamptz default now()
+   );
+
+3. Left menu "Project Settings" > "API":
+   - Project URL copy karein (https://xxxx.supabase.co)
+   - "service_role" key copy karein (secret wali, anon nahi).
+4. Streamlit Cloud > app > Settings > Secrets mein ye 2 lines jodein:
+
+   SUPABASE_URL = "https://xxxx.supabase.co"
+   SUPABASE_KEY = "service_role wali lambi key"
+
+5. App reboot karein. "Saved LR" page par "Storage: Supabase" dikhna chahiye.
+
+Dhyaan: service_role key kisi ko na dein aur GitHub par kabhi na daalein, sirf Secrets mein rakhein.
+Pehle ke lr.db wale LR Supabase mein apne aap nahi jaate (naye LR hi jaayenge).
+
+AGAR "403 Forbidden" AAYE (table ki permission):
+SQL Editor mein ye Run karein:
+   grant usage on schema public to service_role;
+   grant all on table public.lr_sugam to service_role;
+   alter table public.lr_sugam enable row level security;
