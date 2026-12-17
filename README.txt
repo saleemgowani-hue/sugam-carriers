@@ -27,6 +27,9 @@ BILL (Sugam ka peela bill format)
 - Bill: M/s (party + city), BILL No., Date, table S.No | BILTY NO. | WEIGHT | RATE | AMOUNT | HALTING | Total,
   neeche "Ex. Raipur to Angul / Truck No - ..." ki line, TOTAL, AMT. RECD., Rupees (shabdon mein), For, SUGAM CARRIERS.
 - Ek bill mein ek se zyada bilty: "Is bill mein doosri bilty jodein" se doosri saved LR chunein (max 6), ya khaali line jodein.
+- PAYMENT KAUN KAREGA: Consignor / Consignee / Third Party. Bill usi ke naam (M/s) banta hai aur bill par
+  "Payment By" mein uske aage tick lagta hai. Third Party chunein to uska naam (aur city/GSTIN) likhein.
+  To Pay wali LR mein default Consignee, baaki mein Consignor.
 - Halting alag box mein. Total = Amount + Halting. AMT. RECD. bharein to "Saved Bills" mein baaki paisa dikhta hai.
 - GST nahi (GSTIN cancel). Party ka GSTIN ho to M/s ke saath chhap jaata hai.
 

@@ -1249,6 +1249,7 @@ GST_STATES = {"01": "Jammu & Kashmir", "02": "Himachal Pradesh", "03": "Punjab",
     "31": "Lakshadweep", "32": "Kerala", "33": "Tamil Nadu", "34": "Puducherry", "35": "Andaman & Nicobar Islands",
     "36": "Telangana", "37": "Andhra Pradesh", "38": "Ladakh", "97": "Other Territory"}
 MAX_BROWS = 6   # ek bill mein max bilty
+PAYERS = ["Consignor", "Consignee", "Third Party"]   # bill par "Payment By"
 
 def state_of(gstin, fallback=""):
     """GSTIN ke pehle 2 ank se state code. Na ho to fallback code."""
@@ -1383,8 +1384,10 @@ def bill_row_from_lr(d):
 
 def bill_defaults(d):
     """LR se bill ke shuru ke details."""
-    return {"inv_no": next_bill_no(), "inv_date": str(dt.date.today()), "bill_to": "Consignor",
-            "buyer": d.get("consignor", ""), "buyer_addr": d.get("cnor_addr", ""), "buyer_gstin": d.get("consignor_gst", ""),
+    who = "consignee" if str(d.get("ftype", "")).lower() == "to pay" else "consignor"   # To Pay = consignee dega
+    return {"inv_no": next_bill_no(), "inv_date": str(dt.date.today()), "bill_to": who.capitalize(),
+            "buyer": d.get(who, ""), "buyer_addr": d.get("cnor_addr" if who == "consignor" else "cnee_addr", ""),
+            "buyer_gstin": d.get(who + "_gst", ""),
             "rows": [bill_row_from_lr(d)], "amt_recd": "", "sign": has_sign()}
 
 def brow_total(r):
@@ -1474,9 +1477,21 @@ def make_bill_pdf(d, b):
     T(1130, 390, "Date", 11.5, "Helvetica-Bold")
     dots(1190, 1556, 394)
     T(1200, 386, fmt_ds(b.get("inv_date")).replace("/", "-") if b.get("inv_date") else "", 13, "Helvetica-Bold", INK_)
+    pay = str(b.get("bill_to") or "").replace("Doosri party", "Third Party")
+    if pay in PAYERS:   # Payment By : [Consignor] [Consignee] [Third Party] - jo chuna us par tick
+        T(48, 436, "Payment By :", 11, "Helvetica-Bold")
+        px = 48 + W("Payment By :", "Helvetica-Bold", 11) + 20
+        for opt in PAYERS:
+            c.setStrokeColorRGB(*BLUE); c.setLineWidth(0.9)
+            c.rect(X(px), Y(440), 24 * KX_, 24 * KY_, stroke=1, fill=0)
+            if opt == pay:
+                p_ = c.beginPath(); p_.moveTo(X(px + 3), Y(428)); p_.lineTo(X(px + 10), Y(438)); p_.lineTo(X(px + 30), Y(408))
+                c.setStrokeColorRGB(*INK_); c.setLineWidth(2.2); c.setLineCap(1); c.drawPath(p_, stroke=1, fill=0); c.setLineCap(0)
+            T(px + 34, 436, opt.upper(), 11, "Helvetica-Bold" if opt == pay else "Helvetica", INK_ if opt == pay else BLUE)
+            px += 34 + W(opt.upper(), "Helvetica-Bold", 11) + 40
     # ---- table ----
     XS = [36, 120, 455, 640, 810, 1035, 1250, 1564]   # S.No | Bilty No | Weight | Rate | Amount | Halting | Total
-    TT, HB = 414, 470
+    TT, HB = 454, 506
     TOT_T, TOT_B = 960, 1018
     c.setStrokeColorRGB(*BLUE); c.setLineWidth(1.1)
     c.rect(X(XS[0]), Y(TOT_B), (XS[-1] - XS[0]) * KX_, (TOT_B - TT) * KY_, stroke=1, fill=0)
@@ -1486,7 +1501,7 @@ def make_bill_pdf(d, b):
             L(xv, HB, xv, TOT_B, 1.0)
     L(XS[0], HB, XS[-1], HB, 1.0)
     for i, h in enumerate(["S.No.", "BILTY NO.", "WEIGHT", "RATE", "AMOUNT", "HALTING", "Total"]):
-        T((XS[i] + XS[i + 1]) / 2, 450, h, 11, "Helvetica-Bold", al="c")
+        T((XS[i] + XS[i + 1]) / 2, 487, h, 11, "Helvetica-Bold", al="c")
     rows = [r for r in (b.get("rows") or []) if any(str(r.get(k, "") or "").strip() for k in ("lr_no", "amount", "halting", "descr", "weight"))]
     # har bilty: ek line numbers ki + descr ki lines (Ex. ... / Truck No ...)
     slots = []
@@ -1559,7 +1574,7 @@ def make_bill_pdf(d, b):
 
 # ---- Bill ka QR: scan karne par yahi bill khulta hai (LR wale QR jaisa) ----
 def bill_token(d, b, short=False):
-    bb = {k: b.get(k, "") for k in ("inv_no", "inv_date", "buyer", "buyer_addr", "buyer_gstin", "amt_recd")}
+    bb = {k: b.get(k, "") for k in ("inv_no", "inv_date", "buyer", "buyer_addr", "buyer_gstin", "amt_recd", "bill_to")}
     bb["sign"] = 1 if b.get("sign", True) else 0
     bb["rows"] = [{k: (str(r.get(k, "") or "")[:60] if short and k == "descr" else r.get(k, ""))
                    for k in ("lr_no", "lr_date", "weight", "rate", "amount", "halting", "descr")} for r in (b.get("rows") or [])]
@@ -1659,7 +1674,9 @@ def _bill_to_cb(d):
         ss["b_buyer"] = d.get(who, "")
         ss["b_buyer_addr"] = d.get("cnor_addr" if who == "consignor" else "cnee_addr", "")
         ss["b_buyer_gstin"] = d.get(who + "_gst", "")
-    _fill_party()
+        _fill_party()
+    else:   # Third Party: naam khud likhein (naam likhte hi yaad rakha address aa jaata hai)
+        ss["b_buyer"] = ""; ss["b_buyer_addr"] = ""; ss["b_buyer_gstin"] = ""
 
 _RF = ("lr_no", "lr_date", "weight", "rate", "amount", "halting", "descr")
 
@@ -1683,7 +1700,9 @@ def _load_bill_state(d):
     except ValueError:
         ss["b_inv_date"] = dt.date.today()
     ss["b_sign"] = bool(b.get("sign", True))
-    if ss["b_bill_to"] not in ("Consignor", "Consignee", "Doosri party"):
+    if ss["b_bill_to"] == "Doosri party":
+        ss["b_bill_to"] = "Third Party"
+    if ss["b_bill_to"] not in PAYERS:
         ss["b_bill_to"] = "Consignor"
     rows = b.get("rows") or [bill_row_from_lr(d)]
     ss["b_n"] = max(1, min(len(rows), MAX_BROWS))
@@ -1741,10 +1760,14 @@ def bill_page():
     if _norm_no(ss["b_inv_no"]) in used:
         st.warning(f"⚠️ Bill No {ss['b_inv_no']} pehle se LR {used[_norm_no(ss['b_inv_no'])]} ke bill mein hai! Doosra number daalein.")
 
-    st.markdown("**M/s (Bill kiske naam)**")
-    st.radio("Bill kiske naam?", ["Consignor", "Consignee", "Doosri party"], key="b_bill_to", horizontal=True,
+    st.markdown("**💰 Payment kaun karega?** (bill usi ke naam banega)")
+    st.radio("Payment kaun karega?", PAYERS, key="b_bill_to", horizontal=True,
              on_change=_bill_to_cb, args=(d,), label_visibility="collapsed")
-    st.text_input("Party ka naam (M/s)", key="b_buyer", on_change=_fill_party)
+    third = ss["b_bill_to"] == "Third Party"
+    st.text_input("Third Party ka naam (jiske naam bill banega)" if third else f"{ss['b_bill_to']} ka naam (M/s)",
+                  key="b_buyer", on_change=_fill_party, placeholder="jaise Adarshini Enterprises" if third else "")
+    if third and not str(ss.get("b_buyer", "")).strip():
+        st.warning("Third Party ka naam likhein - bill isi naam se banega.")
     g1, g2 = st.columns([2, 1])
     g1.text_input("Address / City (jaise Kolkata W.B.)", key="b_buyer_addr")
     g2.text_input("Party GSTIN (ho to)", key="b_buyer_gstin")
@@ -2039,7 +2062,8 @@ def saved_bills_page():
         b = r["bill"]; grand = bill_total(b); rec = num(b.get("amt_recd"))
         tot_g += grand; tot_r += rec
         table.append({"Bill No": b.get("inv_no"), "Date": fmt_d(b.get("inv_date")), "Bilty No": ", ".join(bill_lrs(b)) or r["lr_no"],
-                      "M/s (Party)": b.get("buyer"), "Bill Total": inr(grand), "Amt. Recd.": inr(rec) if rec else "",
+                      "M/s (Party)": b.get("buyer"), "Payment By": str(b.get("bill_to") or "").replace("Doosri party", "Third Party"),
+                      "Bill Total": inr(grand), "Amt. Recd.": inr(rec) if rec else "",
                       "Baaki": inr(grand - rec)})
     st.write(f"**{len(shown)} bill**  |  Bill Total: Rs {inr(tot_g)}  |  Mila: Rs {inr(tot_r)}  |  Baaki: Rs {inr(tot_g - tot_r)}")
     if not shown:
@@ -2422,6 +2446,8 @@ if page == "🔐 Password":
 
 if page == "🧾 Bill" and BILL_ON:
     bill_page()
+else:   # Bill page chhodne par Streamlit uske boxes mita deta hai - wapas aane par saved bill se dobara bharo
+    st.session_state["b_for"] = None
 
 if page == "🗂️ Saved Bills" and BILL_ON:
     saved_bills_page()
