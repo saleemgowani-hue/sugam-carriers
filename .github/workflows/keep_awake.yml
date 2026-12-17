@@ -1,0 +1,20 @@
+name: Keep Sugam app awake
+
+on:
+  schedule:
+    - cron: "17 */4 * * *"   # har 4 ghante
+  workflow_dispatch:          # Actions tab se haath se bhi chala sakte hain
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - run: python keep_awake.py
+        env:
+          APP_URL: https://sugam-carrier.streamlit.app
