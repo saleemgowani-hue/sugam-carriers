@@ -12,8 +12,9 @@ SUGAM CARRIER KE LIYE KYA ALAG HAI
 - DRIVER KA NAAM aur DRIVER MOBILE: LR form mein naye box, LR par Truck No. ke neeche chhapte hain. Voice mein bolein:
   "driver Ramesh, mobile 98765 43210".
 - PARTY YAAD RAHTI HAI: Consignor / Consignee ka GSTIN aur city/address ek baar daal kar LR save karein. Agli baar sirf naam
-  likhte hi (adhoora ya "M/s" ke saath bhi chalega) GSTIN aur address apne aap bhar jaate hain. "📇 Saved party" list se
-  seedha chun bhi sakte hain. GSTIN/address badla to naya yaad ho jaata hai. Bill mein bhi party ka address apne aap aata hai.
+  likhte hi (adhoora ya "M/s" ke saath bhi chalega) GSTIN aur address apne aap bhar jaate hain.
+  Consignor / Consignee ka box DROPDOWN hai: tap karein, list se party chunein (type karke dhoondh bhi sakte hain).
+  Nayi party ho to naam likh kar Enter dabayein. GSTIN/address badla to naya yaad ho jaata hai. Bill mein bhi party ka address apne aap aata hai.
 - Table: Packages | Method of Packing | Description | Weight Actual / Charged | Rate Per MT | Freight To pay/TBB/Paid
   Right side: Freight, St. Charges, Gen. Charges, TOTAL, Advance, BALANCE (apne aap jodta hai).
 - To pay / TBB / Paid aur Consignor / Consignee - jo chuna ho us par LR mein gol ghera lagta hai.

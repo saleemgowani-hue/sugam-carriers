@@ -2726,13 +2726,17 @@ if page == "Naya LR":
         st.warning(f"⚠️ LR {st.session_state['f_lr_no'].strip()} pehle se ban chuki hai! Naya LR number daalein, "
                    "ya purani LR badalni ho to 'Saved LR' se Edit karein.")
     for who, gk, ak in (("consignor", "f_cnor_gst", "f_cnor_addr"), ("consignee", "f_cnee_gst", "f_cnee_addr")):
-        p1, p2 = st.columns([2, 1])
-        p1.text_input(who.capitalize(), key="f_" + who, on_change=_party_gst_cb, args=(who,),
-                      help="Pehle se saved party ka naam likhte hi uska GSTIN aur city apne aap bhar jaata hai")
-        st.session_state.setdefault("pick_" + who, "—")
-        _pn = party_names()
-        p2.selectbox(f"📇 Saved {who.capitalize()} chunein ({len(_pn)})", ["—"] + _pn, key="pick_" + who,
-                     on_change=_pick_party_cb, args=(who,))
+        # Dropdown: saved party chunein (type karke dhoondhein) ya naya naam likhein
+        _cur = st.session_state.get("f_" + who)
+        if not str(_cur or "").strip():
+            st.session_state["f_" + who] = None
+        _pn = party_names(); _np = len(_pn)
+        if _cur and str(_cur).strip() and _cur not in _pn:
+            _pn = [_cur] + _pn
+        st.selectbox(f"{who.capitalize()}  ▼ ({_np} saved party)", _pn, key="f_" + who,
+                     accept_new_options=True, placeholder="Party chunein ya naya naam likhein",
+                     on_change=_party_gst_cb, args=(who,),
+                     help="List se saved party chunein - GSTIN aur city apne aap bhar jaayenge. Nayi party ho to naam likh kar Enter dabayein.")
         n1, n2 = st.columns([2, 1])
         n1.text_input(f"{who.capitalize()} - city / address (doosri line)", key=ak, placeholder="jaise Raipur")
         n2.text_input(f"{who.capitalize()} GSTIN", key=gk, on_change=_gst_upper_cb, args=(gk,),
@@ -2787,7 +2791,7 @@ if page == "Naya LR":
         st.checkbox("✍️ Seal + signature lagayein", value=True, key="f_sign")
     else:
         st.caption("Seal/signature abhi nahi hai - 'Company Details' mein upload karein to LR aur bill par lagega.")
-    d = {k: st.session_state["f_" + k] for k in KEYS}
+    d = {k: (st.session_state.get("f_" + k) or "") for k in KEYS}
     d["items"] = get_items(st.session_state)
     d["packages"], d["packing"], d["descr"] = items_summary(d["items"])
     d["sign"] = bool(st.session_state.get("f_sign", True)) and has_sign()
