@@ -46,6 +46,12 @@ LR / BILL NUMBER
 - Saari parties ek table mein: naam, GSTIN, address. Yahin nayi party jodein, GSTIN/address badlein, ya party hatayein
   (line par tick karke 🗑️), phir "💾 Party List save karein". Purani saved LR ki parties bhi yahan apne aap aati hain.
 
+SAVE + PDF EK HI BUTTON (LR aur Bill dono)
+- "💾 Save + 📄 PDF" (bill mein "💾 Save + 🧾 Bill PDF"): ek dabane par pehle save, phir PDF download.
+- "💾 Save + 🖨️ Print": pehle save, phir print. Bina save kiye koi PDF ya print nahi nikalta.
+- LR No / Consignor / Consignee (bill mein Bill No / Party) khaali ho, ya number pehle se ho, to button band rehta hai
+  aur laal sandesh mein wajah likhi aati hai.
+
 A4 PAR FIT
 - LR aur bill dono A4 landscape (aada) mein ek page. Lambe naam/address apne aap chhote akshar mein fit ho jaate hain,
   LR mein 8 item aur bill mein 8 LR tak koi column nahi tootta. Print karte waqt Layout: Landscape, Scale: Fit/100% rakhein.

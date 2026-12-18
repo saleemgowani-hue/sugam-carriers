@@ -606,7 +606,7 @@ def pdf_name(d):
         ds = ""
     return " ".join(x for x in (clean(d.get("consignor"), 50), clean(d.get("lr_no"), 20), ds) if x) + ".pdf"
 
-def print_button(pdf_bytes, label="🖨️ Print", key="p"):
+def print_button(pdf_bytes, label="🖨️ Print", key="p", auto=False):
     """Button dabate hi browser ka Print dialog khulta hai (PDF chhupi frame mein load hoti hai).
     Mobile par PDF naye tab mein khulti hai, wahan se Share > Print karein."""
     import streamlit.components.v1 as components
@@ -642,6 +642,9 @@ document.getElementById("b").onclick = function(){{
   }};
   document.body.appendChild(f);
 }};
+if ({'true' if auto else 'false'} && !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) {{
+  setTimeout(function(){{ document.getElementById("b").click(); }}, 400);   // save ke turant baad print dialog
+}}
 </script>""", height=44)
 
 def pdf_to_png(pdf_bytes):
@@ -1223,9 +1226,35 @@ def save_current(d, auto=False):
         return False
 
 def dl_cb(d, *wa):
-    save_current(d, auto=True)
-    if wa:
+    if save_current(d, auto=True) and wa:
         wa_after_download(*wa)
+
+def save_print_cb(d):
+    """'Save + Print': pehle save, phir print (save hone par hi)."""
+    if save_current(d):
+        st.session_state["autoprint"] = ("lr", str(d.get("lr_no", "")).strip())
+
+def _cmp_pack(d):
+    o = lr_pack(d); o.pop("bill", None)
+    return json.dumps(o, ensure_ascii=False, sort_keys=True, default=str)
+
+def lr_saved_same(d):
+    """Form ka LR bilkul waisa hi saved hai? (tabhi Print dikhate hain)"""
+    try:
+        old = lr_get(str(d.get("lr_no", "")).strip())
+        return bool(old) and _cmp_pack(old) == _cmp_pack(d)
+    except Exception:
+        return False
+
+def lr_save_problem(d):
+    """Save kyon nahi ho sakta - khaali to sab theek."""
+    no = str(d.get("lr_no", "")).strip()
+    miss = [n for n, k in (("LR No", "lr_no"), ("Consignor", "consignor"), ("Consignee", "consignee")) if not str(d.get(k, "") or "").strip()]
+    if miss:
+        return "Pehle bharein: " + ", ".join(miss)
+    if _norm_no(no) in lr_numbers() and _norm_no(st.session_state.get("edit_lr")) != _norm_no(no):
+        return f"LR {no} pehle se saved hai - LR number badlein, ya 'Saved LR' se edit karein"
+    return ""
 
 def edit_lr_cb(d):
     ss = st.session_state
@@ -1760,6 +1789,28 @@ def save_bill(d, b, auto=False):
         ss["bmsg"] = ("error", f"Bill save nahi hua: {e}")
         return False
 
+def bill_save_problem(d, b, rows=None):
+    if not str(b.get("inv_no", "")).strip():
+        return "Bill No bharein"
+    if not str(b.get("buyer", "")).strip():
+        return "Party ka naam (M/s) bharein"
+    used = bill_numbers(skip_lr=d["lr_no"], rows=rows)
+    if _norm_no(b["inv_no"]) in used:
+        return f"Bill No {b['inv_no']} pehle se LR {used[_norm_no(b['inv_no'])]} ke bill mein hai - doosra number daalein"
+    return ""
+
+def bill_saved_same(d, b):
+    try:
+        old = (lr_get(d["lr_no"]) or {}).get("bill") or {}
+        f = lambda x: json.dumps(x, ensure_ascii=False, sort_keys=True, default=str)
+        return bool(old) and f(old) == f(b)
+    except Exception:
+        return False
+
+def bill_save_print_cb(d, b):
+    if save_bill(d, b):
+        st.session_state["autoprint"] = ("bill", str(b.get("inv_no", "")))
+
 def open_bill_cb(lr_no):
     st.session_state["bill_lr"] = lr_no
     st.session_state["b_for"] = None
@@ -1984,13 +2035,21 @@ def bill_page():
     st.write(msg)
 
     pdf = make_bill_pdf(d, b)
-    k1, k2 = st.columns(2)
-    k1.button("💾 Bill save karein", use_container_width=True, on_click=save_bill, args=(d, b))
-    k2.download_button("🧾 Bill PDF (save bhi hoga)", pdf, file_name=bill_pdf_name(d, b), mime="application/pdf",
-                       use_container_width=True, type="primary", on_click=save_bill, args=(d, b, True))
-    print_button(pdf, "🖨️ Bill Print karein", "pbill")
-    if not (d.get("bill") or {}).get("inv_no"):
-        st.caption("Dhyan dein: Print karne se bill save nahi hota. '💾 Bill save karein' bhi dabayein.")
+    problem = bill_save_problem(d, b, rows)
+    k1, k2 = st.columns([2, 1.4])
+    if problem:   # save nahi ho sakta to PDF bhi nahi
+        k1.button("💾 Save + 🧾 Bill PDF", use_container_width=True, type="primary", disabled=True, key="b_dl_off")
+        k2.button("💾 Save + 🖨️ Print", use_container_width=True, disabled=True, key="b_pr_off")
+        st.error("⚠️ " + problem)
+    else:
+        k1.download_button("💾 Save + 🧾 Bill PDF", pdf, file_name=bill_pdf_name(d, b), mime="application/pdf",
+                           use_container_width=True, type="primary", on_click=save_bill, args=(d, b, True))
+        k2.button("💾 Save + 🖨️ Print", use_container_width=True, on_click=bill_save_print_cb, args=(d, b))
+        if bill_saved_same(d, b):
+            ap = ss.pop("autoprint", None)
+            print_button(pdf, "🖨️ Bill Print karein (saved ✅)", "pbill", auto=ap == ("bill", str(b.get("inv_no", ""))))
+        else:
+            st.caption("PDF ya Print ke liye upar ka button dabayein - bill pehle save hoga, phir PDF/Print.")
     if "bmsg" in ss:
         kind, txt = ss.pop("bmsg")
         getattr(st, kind)(txt)
@@ -2802,31 +2861,41 @@ if page == "Naya LR":
     d["copies"] = list(st.session_state["f_copies"]) or list(ALL_COPIES)
     d["consignor_gst"] = str(st.session_state["f_cnor_gst"]).strip().upper()
     d["consignee_gst"] = str(st.session_state["f_cnee_gst"]).strip().upper()
-    b1, b2, b3 = st.columns(3)
-    editing = st.session_state.get("edit_lr")
-    b1.button("💾 Update LR" if editing else "💾 Save LR", use_container_width=True, on_click=save_current, args=(d,))
     pdf = make_pdf(d)
     fname = pdf_name(d)
     wa_to = cfg("WA_TO")
     if wa_ready() and wa_number(wa_to):
         st.checkbox(f"📲 PDF download karte hi WhatsApp par {wa_number(wa_to)} ko bhejein", value=True, key="f_wa")
     send = wa_ready() and wa_number(wa_to) and st.session_state.get("f_wa", True)
-    if send:
-        summary = f"{d['lr_no']} | {d['frm']} se {d['to']} | {d['consignor']}"[:200]
-        caption = f"LR No: {d['lr_no']}\n{d['frm']} to {d['to']}\nConsignor: {d['consignor']}\nConsignee: {d['consignee']}\nTruck: {d['truck']}\nDriver: {d.get('driver_name', '')} {d.get('driver_mobile', '')}\nGoods: {d['packages']} {d['packing']} {d['descr']}"
-        b2.download_button("📄 PDF + WhatsApp", pdf, file_name=fname, mime="application/pdf", use_container_width=True,
-                           on_click=dl_cb, args=(d, pdf, fname, wa_to, caption, summary))
+    problem = lr_save_problem(d)
+    editing = st.session_state.get("edit_lr")
+    b1, b2, b3 = st.columns([2, 1.4, 1])
+    if problem:   # save nahi ho sakta to PDF bhi nahi - taaki bina save LR na nikle
+        b1.button("💾 Save + 📄 PDF", use_container_width=True, type="primary", disabled=True, key="lr_dl_off")
+        b2.button("💾 Save + 🖨️ Print", use_container_width=True, disabled=True, key="lr_pr_off")
+        st.error("⚠️ " + problem)
     else:
-        b2.download_button("📄 PDF", pdf, file_name=fname, mime="application/pdf", use_container_width=True, on_click=dl_cb, args=(d,))
-        if not wa_ready():
-            st.caption("WhatsApp par apne aap bhejne ke liye secrets mein WA_TOKEN aur WA_PHONE_ID daalein.")
+        lab = ("💾 Update" if editing else "💾 Save") + " + 📄 PDF" + (" + WhatsApp" if send else "")
+        if send:
+            summary = f"{d['lr_no']} | {d['frm']} se {d['to']} | {d['consignor']}"[:200]
+            caption = f"LR No: {d['lr_no']}\n{d['frm']} to {d['to']}\nConsignor: {d['consignor']}\nConsignee: {d['consignee']}\nTruck: {d['truck']}\nDriver: {d.get('driver_name', '')} {d.get('driver_mobile', '')}\nGoods: {d['packages']} {d['packing']} {d['descr']}"
+            b1.download_button(lab, pdf, file_name=fname, mime="application/pdf", use_container_width=True, type="primary",
+                               on_click=dl_cb, args=(d, pdf, fname, wa_to, caption, summary))
+        else:
+            b1.download_button(lab, pdf, file_name=fname, mime="application/pdf", use_container_width=True, type="primary",
+                               on_click=dl_cb, args=(d,))
+        b2.button(("💾 Update" if editing else "💾 Save") + " + 🖨️ Print", use_container_width=True, on_click=save_print_cb, args=(d,))
     try:
-        b3.download_button("🔳 QR (PNG)", qr_png(lr_qr_payload(d)), file_name=f"{d['lr_no']}_QR.png", mime="image/png", use_container_width=True)
+        b3.download_button("🔳 QR", qr_png(lr_qr_payload(d)), file_name=f"{d['lr_no']}_QR.png", mime="image/png", use_container_width=True)
     except Exception as e:
         b3.caption(f"QR nahi bana: {e}")
-    print_button(pdf, "🖨️ LR Print karein", "plr")
-    if _norm_no(d.get("lr_no")) not in lr_numbers():
-        st.caption("Dhyan dein: Print karne se LR save nahi hota. Save ke liye '💾 Save LR' dabayein ya PDF download karein.")
+    if not problem and lr_saved_same(d):   # saved LR hi print hota hai
+        ap = st.session_state.pop("autoprint", None)
+        print_button(pdf, "🖨️ LR Print karein (saved ✅)", "plr", auto=ap == ("lr", str(d.get("lr_no", "")).strip()))
+    elif not problem:
+        st.caption("PDF ya Print ke liye upar ka button dabayein - LR pehle save hoga, phir PDF/Print.")
+    if not send and not wa_ready():
+        st.caption("WhatsApp par apne aap bhejne ke liye secrets mein WA_TOKEN aur WA_PHONE_ID daalein.")
     if "msg2" in st.session_state:
         kind, txt = st.session_state.pop("msg2")
         getattr(st, kind)(txt)
