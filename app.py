@@ -1388,6 +1388,8 @@ def kv_set(key, val):
         c.execute("insert or replace into settings values(?,?)", (key, val))
 
 PARTY_KEY = "__BILL_PARTIES__"
+PARTY_HIDDEN_KEY = "__PARTY_HIDDEN__"
+
 @st.cache_data(ttl=120, show_spinner=False)
 def _lr_parties():
     """Saved LR se saari parties (Consignor + Consignee) - naam, GSTIN, address (sabse nayi LR wala)."""
@@ -1421,9 +1423,15 @@ def bill_parties():
     except Exception:
         p = {}
     try:
+        hidden = set(json.loads(kv_get(PARTY_HIDDEN_KEY) or "[]"))
+    except Exception:
+        hidden = set()
+    try:
         have = {_pnorm(v.get("name") or k) for k, v in p.items()}
         for k, v in _lr_parties().items():
             nk = _pnorm(v["name"])
+            if nk in hidden and nk not in have:   # Party List se hataayi gayi - wapas mat lao
+                continue
             if nk in have:   # saved party mein GSTIN/address khaali ho to LR se bhar do
                 kk = next(x for x, y in p.items() if _pnorm(y.get("name") or x) == nk)
                 for f in ("gstin", "addr"):
@@ -2582,7 +2590,67 @@ st.caption("Sugam Carrier  |  SN Softech Solutions - Voice to LR")
 st.caption(cfg("COMPANY_NAME"))
 # Bill wala hissa ON/OFF - sirf Streamlit Secrets se (BILL_ENABLED = true / false). Customer ise nahi badal sakta.
 BILL_ON = str(S.get("BILL_ENABLED", "true")).strip().lower() not in ("false", "0", "no", "off")
-MENU = ["Naya LR", "Saved LR", "🧾 Bill", "🗂️ Saved Bills", "📒 LR Register", "📊 Reports", "Company Details", "🔐 Password"]
+
+# ---------- PARTY LIST: naam + GSTIN + address ek baar daalo, LR aur bill mein apne aap aayega ----------
+def party_page():
+    st.subheader("📇 Party List")
+    st.caption("Yahan party ka naam, GSTIN aur address ek baar bhar dein. Phir LR mein naam likhte/bolte hi GSTIN + city, "
+               "aur Bill mein naam aate hi address + GSTIN apne aap bhar jaayega. LR ya Bill save karne par bhi party yahan apne aap judti hai.")
+    try:
+        p = bill_parties()
+    except Exception as e:
+        st.error(f"Party list nahi mili: {e}"); return
+    import pandas as pd
+    rows = sorted(p.values(), key=lambda v: str(v.get("name", "")).upper())
+    df = pd.DataFrame([{"Party ka naam": v.get("name", ""), "GSTIN": v.get("gstin", ""), "Address": v.get("addr", "")} for v in rows],
+                      columns=["Party ka naam", "GSTIN", "Address"])
+    q = st.text_input("🔍 Party dhoondhein", key="party_q").strip().upper()
+    if q:
+        df = df[df.apply(lambda r: q in " ".join(str(x) for x in r.values).upper(), axis=1)]
+    st.write(f"**{len(rows)} party saved**" + (f"  |  {len(df)} mili" if q else ""))
+    ed = st.data_editor(df, num_rows="dynamic", use_container_width=True, hide_index=True, key="party_ed_" + q,
+                        column_config={"Party ka naam": st.column_config.TextColumn(required=True, width="medium"),
+                                       "GSTIN": st.column_config.TextColumn(max_chars=15, width="small"),
+                                       "Address": st.column_config.TextColumn(width="large")})
+    st.caption("Nayi party: table ki aakhri khaali line mein likhein.  Hatana: line ke baayen box par tick karke 🗑️ dabayein.  "
+               "Address mein nayi line ke liye comma (,) lagayein.")
+    if st.button("💾 Party List save karein", type="primary", use_container_width=True):
+        shown = {_pnorm(v) for v in df["Party ka naam"]}            # jo table mein dikh rahi thi
+        new, bad = {}, []
+        for k, v in p.items():                                        # search mein chhupi parties waise hi rahein
+            if _pnorm(v.get("name") or k) not in shown:
+                new[_pkey(v.get("name") or k)] = v
+        for _, r in ed.iterrows():
+            nm = re.sub(r"\s+", " ", str(r.get("Party ka naam") or "")).strip()
+            if not nm or nm.lower() in ("nan", "none"):
+                continue
+            g = re.sub(r"\s+", "", str(r.get("GSTIN") or "")).upper()
+            g = "" if g in ("NAN", "NONE") else g
+            if g and not GSTIN_RE.match(g):
+                bad.append(f"{nm} ({g})")
+            addr = str(r.get("Address") or "").strip()
+            addr = "" if addr.lower() in ("nan", "none") else addr
+            old = p.get(_pkey(nm), {})
+            code = state_of(g)[0] if g else ""
+            new[_pkey(nm)] = {"name": nm, "addr": addr, "gstin": g,
+                              "state": code if code in GST_STATES else old.get("state", ""), "tax": old.get("tax", "")}
+        try:
+            kept = {_pnorm(v["name"]) for v in new.values()}
+            try:
+                hidden = set(json.loads(kv_get(PARTY_HIDDEN_KEY) or "[]"))
+            except Exception:
+                hidden = set()
+            hidden = (hidden | {_pnorm(v.get("name") or k) for k, v in p.items()}) - kept   # hataayi gayi parties
+            kv_set(PARTY_KEY, json.dumps(new, ensure_ascii=False))
+            kv_set(PARTY_HIDDEN_KEY, json.dumps(sorted(hidden), ensure_ascii=False))
+            st.success(f"{len(new)} party save ho gayi.")
+            if bad:
+                st.warning("In GSTIN ko check karein (15 akshar hone chahiye): " + ", ".join(bad))
+        except Exception as e:
+            st.error(f"Save nahi hua: {e}")
+
+
+MENU = ["Naya LR", "Saved LR", "🧾 Bill", "🗂️ Saved Bills", "📇 Party List", "📒 LR Register", "📊 Reports", "Company Details", "🔐 Password"]
 if not BILL_ON:
     MENU = [m for m in MENU if m not in ("🧾 Bill", "🗂️ Saved Bills")]
 if st.session_state.get("page") not in MENU:
@@ -2618,6 +2686,9 @@ if page == "🧾 Bill" and BILL_ON:
     bill_page()
 else:   # Bill page chhodne par Streamlit uske boxes mita deta hai - wapas aane par saved bill se dobara bharo
     st.session_state["b_for"] = None
+
+if page == "📇 Party List":
+    party_page()
 
 if page == "🗂️ Saved Bills" and BILL_ON:
     saved_bills_page()

@@ -41,6 +41,10 @@ LR / BILL NUMBER
 - Company Details > "Agla LR number kahan se shuru ho" mein apna agla number daalein (jaise 4991). Uske baad apne aap badhta hai.
 - Bill ke liye "Agla bill number kahan se shuru ho" (jaise 3864).
 
+📇 PARTY LIST (menu mein)
+- Saari parties ek table mein: naam, GSTIN, address. Yahin nayi party jodein, GSTIN/address badlein, ya party hatayein
+  (line par tick karke 🗑️), phir "💾 Party List save karein". Purani saved LR ki parties bhi yahan apne aap aati hain.
+
 A4 PAR FIT
 - LR aur bill dono A4 landscape (aada) mein ek page. Lambe naam/address apne aap chhote akshar mein fit ho jaate hain,
   LR mein 8 item aur bill mein 8 LR tak koi column nahi tootta. Print karte waqt Layout: Landscape, Scale: Fit/100% rakhein.
