@@ -136,6 +136,10 @@ def lr_get(no):
 
 def lr_save(d):
     """Naya LR jodta hai ya wahi LR number ho to usi ko update karta hai."""
+    try:
+        _lr_parties.clear()
+    except Exception:
+        pass
     if "bill" not in d:   # LR edit karne par uska bana hua bill na mite
         old = lr_get(d.get("lr_no"))
         if old and old.get("bill"):
@@ -312,7 +316,7 @@ def gst_master():
 def remember_gst(d):
     """LR save hone par Consignor/Consignee ka GSTIN party list mein yaad rakho (address/GST type wahi rehte hain)."""
     try:
-        p = bill_parties(); changed = False
+        p = _party_store(); changed = False
         for who in ("consignor", "consignee"):
             nm, g = str(d.get(who, "") or "").strip(), str(d.get(who + "_gst", "") or "").strip().upper()
             ad = str(d.get("cnor_addr" if who == "consignor" else "cnee_addr", "") or "").strip()
@@ -1384,7 +1388,55 @@ def kv_set(key, val):
         c.execute("insert or replace into settings values(?,?)", (key, val))
 
 PARTY_KEY = "__BILL_PARTIES__"
+@st.cache_data(ttl=120, show_spinner=False)
+def _lr_parties():
+    """Saved LR se saari parties (Consignor + Consignee) - naam, GSTIN, address (sabse nayi LR wala)."""
+    out = {}
+    try:
+        rows = lr_all()
+    except Exception:
+        return out
+    for r in rows:   # sabse naya pehle
+        for who, ak in (("consignor", "cnor_addr"), ("consignee", "cnee_addr")):
+            nm = str(r.get(who, "") or "").strip()
+            if not nm:
+                continue
+            rec = out.setdefault(_pkey(nm), {"name": nm, "gstin": "", "addr": ""})
+            if not rec["gstin"]:
+                rec["gstin"] = str(r.get(who + "_gst", "") or "").strip().upper()
+            if not rec["addr"]:
+                rec["addr"] = str(r.get(ak, "") or "").strip()
+        b = r.get("bill") or {}
+        nm = str(b.get("buyer", "") or "").strip()
+        if nm:
+            rec = out.setdefault(_pkey(nm), {"name": nm, "gstin": "", "addr": ""})
+            rec["gstin"] = rec["gstin"] or str(b.get("buyer_gstin", "") or "").strip().upper()
+            rec["addr"] = rec["addr"] or str(b.get("buyer_addr", "") or "").strip()
+    return out
+
 def bill_parties():
+    """Party list: yaad rakhi hui parties + saved LR/bill ki saari parties (purani LR wali bhi)."""
+    try:
+        p = json.loads(kv_get(PARTY_KEY) or "{}")
+    except Exception:
+        p = {}
+    try:
+        have = {_pnorm(v.get("name") or k) for k, v in p.items()}
+        for k, v in _lr_parties().items():
+            nk = _pnorm(v["name"])
+            if nk in have:   # saved party mein GSTIN/address khaali ho to LR se bhar do
+                kk = next(x for x, y in p.items() if _pnorm(y.get("name") or x) == nk)
+                for f in ("gstin", "addr"):
+                    if not p[kk].get(f) and v.get(f):
+                        p[kk][f] = v[f]
+            else:
+                p[k] = dict(v); have.add(nk)
+    except Exception:
+        pass
+    return p
+
+def _party_store():
+    """Sirf yaad rakhi hui list (save karne ke liye)."""
     try:
         return json.loads(kv_get(PARTY_KEY) or "{}")
     except Exception:
@@ -1393,7 +1445,7 @@ def bill_parties():
 def bill_party_save(name, addr, gstin, state="", tax=""):
     if not str(name).strip():
         return
-    p = bill_parties()
+    p = _party_store()
     key = next((k for k, v in p.items() if _pnorm(v.get("name") or k) == _pnorm(name)), _pkey(name))
     old = p.get(key, {})
     p[key] = {"name": str(name).strip(), "addr": addr, "gstin": str(gstin or old.get("gstin", "")).strip().upper(),
@@ -2607,7 +2659,9 @@ if page == "Naya LR":
         p1.text_input(who.capitalize(), key="f_" + who, on_change=_party_gst_cb, args=(who,),
                       help="Pehle se saved party ka naam likhte hi uska GSTIN aur city apne aap bhar jaata hai")
         st.session_state.setdefault("pick_" + who, "—")
-        p2.selectbox("📇 Saved party", ["—"] + party_names(), key="pick_" + who, on_change=_pick_party_cb, args=(who,))
+        _pn = party_names()
+        p2.selectbox(f"📇 Saved {who.capitalize()} chunein ({len(_pn)})", ["—"] + _pn, key="pick_" + who,
+                     on_change=_pick_party_cb, args=(who,))
         n1, n2 = st.columns([2, 1])
         n1.text_input(f"{who.capitalize()} - city / address (doosri line)", key=ak, placeholder="jaise Raipur")
         n2.text_input(f"{who.capitalize()} GSTIN", key=gk, on_change=_gst_upper_cb, args=(gk,),
