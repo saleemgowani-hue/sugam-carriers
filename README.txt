@@ -11,7 +11,9 @@ SUGAM CARRIER KE LIYE KYA ALAG HAI
   Bank details bhi kati hui thi, isliye nahi chhapti (Company Details mein bharne par hi chhapengi).
 - DRIVER KA NAAM aur DRIVER MOBILE: LR form mein naye box, LR par Truck No. ke neeche chhapte hain. Voice mein bolein:
   "driver Ramesh, mobile 98765 43210".
-- Consignor / Consignee ke neeche doosri line (city/address) + GSTIN - jaise LR mein. Ek baar daalne par yaad rehta hai.
+- PARTY YAAD RAHTI HAI: Consignor / Consignee ka GSTIN aur city/address ek baar daal kar LR save karein. Agli baar sirf naam
+  likhte hi (adhoora ya "M/s" ke saath bhi chalega) GSTIN aur address apne aap bhar jaate hain. "📇 Saved party" list se
+  seedha chun bhi sakte hain. GSTIN/address badla to naya yaad ho jaata hai. Bill mein bhi party ka address apne aap aata hai.
 - Table: Packages | Method of Packing | Description | Weight Actual / Charged | Rate Per MT | Freight To pay/TBB/Paid
   Right side: Freight, St. Charges, Gen. Charges, TOTAL, Advance, BALANCE (apne aap jodta hai).
 - To pay / TBB / Paid aur Consignor / Consignee - jo chuna ho us par LR mein gol ghera lagta hai.
@@ -26,7 +28,9 @@ BILL (Sugam ka peela bill format)
 - Menu "🧾 Bill", ya LR form / Saved LR mein "🧾 Is LR ka Bill banayein".
 - Bill: M/s (party + city), BILL No., Date, table S.No | BILTY NO. | WEIGHT | RATE | AMOUNT | HALTING | Total,
   neeche "Ex. Raipur to Angul / Truck No - ..." ki line, TOTAL, AMT. RECD., Rupees (shabdon mein), For, SUGAM CARRIER.
-- Ek bill mein ek se zyada bilty: "Is bill mein doosri bilty jodein" se doosri saved LR chunein (max 6), ya khaali line jodein.
+- EK BILL MEIN KAI LR: "📑 Is bill mein kaun kaun si LR?" list mein jitni LR chahein tick karein (max 8). Har LR ki line
+  (Bilty No, date, weight, rate, amount, Ex. ... to ... / Truck No) apne aap aa jaati hai. Jo LR software mein nahi,
+  uske liye "Khaali line". Jo LR pehle se kisi bill mein hai, list mein "✅ Bill No" dikhta hai.
 - PAYMENT KAUN KAREGA: Consignor / Consignee / Third Party. Bill usi ke naam (M/s) banta hai aur bill par
   "Payment By" mein uske aage tick lagta hai. Third Party chunein to uska naam (aur city/GSTIN) likhein.
   To Pay wali LR mein default Consignee, baaki mein Consignor.
@@ -36,6 +40,10 @@ BILL (Sugam ka peela bill format)
 LR / BILL NUMBER
 - Company Details > "Agla LR number kahan se shuru ho" mein apna agla number daalein (jaise 4991). Uske baad apne aap badhta hai.
 - Bill ke liye "Agla bill number kahan se shuru ho" (jaise 3864).
+
+A4 PAR FIT
+- LR aur bill dono A4 landscape (aada) mein ek page. Lambe naam/address apne aap chhote akshar mein fit ho jaate hain,
+  LR mein 8 item aur bill mein 8 LR tak koi column nahi tootta. Print karte waqt Layout: Landscape, Scale: Fit/100% rakhein.
 
 RANGEEN KAAGAZ (optional)
 - Company Details mein tick karein to LR gulabi aur bill peele kaagaz jaisa chhapta hai. Default safed (syahi bachti hai).

@@ -183,7 +183,10 @@ def next_lr_no():
 def match_party(name):
     if not name:
         return name
-    p = parties()
+    try:
+        p = list(parties()) + party_names()
+    except Exception:
+        p = []
     low = {x.lower(): x for x in p}
     m = difflib.get_close_matches(name.lower(), list(low), n=1, cutoff=0.75)
     return low[m[0]] if m else name
@@ -265,6 +268,40 @@ GSTIN_RE = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
 def _pkey(name):
     return re.sub(r"\s+", " ", str(name or "")).strip().upper()
 
+def _pnorm(name):
+    """Naam milane ke liye: M/s, . , - ( ) hatao, bade akshar, ek space. 'm/s. Tirupati Steel Ent.' -> 'TIRUPATI STEEL ENT'"""
+    n = str(name or "").upper()
+    n = re.sub(r"^\s*(M\s*/\s*S\.?|MESSRS\.?|SHRI|SRI)\s+", "", n)
+    n = re.sub(r"[^\w\u0900-\u097F]+", " ", n)
+    return re.sub(r"\s+", " ", n).strip()
+
+def party_find(name, p=None):
+    """Saved party dhoondho: pehle poora naam, phir adhoora (akela milne par), phir lagbhag milta-julta. Mile to (key, record)."""
+    n = _pnorm(name)
+    if not n:
+        return None, {}
+    try:
+        p = bill_parties() if p is None else p
+    except Exception:
+        return None, {}
+    norm = {}
+    for k, v in p.items():
+        norm.setdefault(_pnorm(v.get("name") or k), (k, v))
+    if n in norm:
+        return norm[n]
+    if len(n) >= 4:
+        pref = [x for x in norm if x.startswith(n + " ")]
+        if len(pref) == 1:
+            return norm[pref[0]]
+    m = difflib.get_close_matches(n, list(norm), n=1, cutoff=0.88)
+    return norm[m[0]] if m else (None, {})
+
+def party_names():
+    try:
+        return sorted({str(v.get("name") or k).strip() for k, v in bill_parties().items() if str(v.get("name") or k).strip()}, key=str.upper)
+    except Exception:
+        return []
+
 def gst_master():
     """{PARTY NAAM: GSTIN} - bill wali party list se."""
     try:
@@ -281,38 +318,48 @@ def remember_gst(d):
             ad = str(d.get("cnor_addr" if who == "consignor" else "cnee_addr", "") or "").strip()
             if not nm or not (g or ad):
                 continue
-            rec = p.get(_pkey(nm), {"name": nm, "addr": "", "tax": ""})
-            if g and rec.get("gstin") != g:
+            key = next((k for k, v in p.items() if _pnorm(v.get("name") or k) == _pnorm(nm)), _pkey(nm))
+            rec = p.get(key, {"name": nm, "addr": "", "tax": ""})
+            if g and rec.get("gstin") != g:   # naya / badla hua GSTIN yaad rakho
                 rec["gstin"] = g
                 code = state_of(g)[0]
                 if code in GST_STATES:
                     rec["state"] = code
-                p[_pkey(nm)] = rec; changed = True
-            if ad and not rec.get("addr"):
-                rec["addr"] = ad; p[_pkey(nm)] = rec; changed = True
+                p[key] = rec; changed = True
+            if ad and rec.get("addr") != ad:  # naya / badla hua address yaad rakho
+                rec["addr"] = ad; p[key] = rec; changed = True
         if changed:
             kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False))
     except Exception:
         pass   # GST yaad na rahe to bhi LR save ho jaana chahiye
 
 def _party_gst_cb(who):
-    """Consignor/Consignee ka naam badla to uska saved GSTIN (aur city/address) bhar do (na mile to khaali)."""
+    """Consignor/Consignee ka naam likha -> saved party mile to uska poora naam, GSTIN aur city/address apne aap bhar do."""
     ss = st.session_state
     k = "f_cnor_gst" if who == "consignor" else "f_cnee_gst"
     ak = "f_cnor_addr" if who == "consignor" else "f_cnee_addr"
-    try:
-        _p = bill_parties().get(_pkey(ss.get("f_" + who)), {})
-        if _p.get("addr") and not str(ss.get(ak, "")).strip():
-            ss[ak] = _p["addr"]
-    except Exception:
-        pass
-    gm = gst_master()
-    g = gm.get(_pkey(ss.get("f_" + who)), "")
-    cur = str(ss.get(k, "")).strip().upper()
-    if g:
-        ss[k] = g
-    elif cur and cur in set(gm.values()):   # pichhli (doosri) party ka GSTIN tha - hatao; haath se daala naya GSTIN rehne do
-        ss[k] = ""
+    _, rec = party_find(ss.get("f_" + who))
+    for fk, val in ((k, str(rec.get("gstin", "") or "").strip().upper()), (ak, str(rec.get("addr", "") or "").strip())):
+        cur = str(ss.get(fk, "") or "").strip()
+        auto = ss.get("_auto_" + fk, "")
+        if val:
+            if not cur or cur == auto or cur.upper() == str(auto).upper():
+                ss[fk] = val; ss["_auto_" + fk] = val
+        elif cur and cur == auto:       # pichhli party ka apne aap bhara hua tha - hatao; haath se likha rehne do
+            ss[fk] = ""; ss["_auto_" + fk] = ""
+    if rec.get("name") and str(rec["name"]).strip() != str(ss.get("f_" + who) or "").strip():
+        ss["f_" + who] = rec["name"]     # adhoora / alag likha naam -> saved poora naam
+
+def _pick_party_cb(who):
+    """'Saved party' list se chuna -> naam, GSTIN, address bhar do."""
+    ss = st.session_state
+    nm = ss.get("pick_" + who)
+    if nm and nm != "—":
+        ss["f_" + who] = nm
+        for fk in (("f_cnor_gst", "f_cnor_addr") if who == "consignor" else ("f_cnee_gst", "f_cnee_addr")):
+            ss[fk] = ""; ss["_auto_" + fk] = ""
+        _party_gst_cb(who)
+    ss["pick_" + who] = "—"
 
 def _gst_upper_cb(k):
     st.session_state[k] = re.sub(r"\s+", "", str(st.session_state.get(k, ""))).upper()
@@ -850,10 +897,11 @@ def make_pdf(d):
                 p_ = c.beginPath(); p_.moveTo(X(870), Y(yy - 8)); p_.lineTo(X(882), Y(yy + 2)); p_.lineTo(X(905), Y(yy - 22))
                 c.setStrokeColorRGB(*INK); c.setLineWidth(2.2); c.setLineCap(1); c.drawPath(p_, stroke=1, fill=0); c.setLineCap(0)
         field("Company", 502, 440, 908, d.get("ins_company"), 10.5, 9.5)
-        T(502, 466, "Policy No.", 9.5, "Helvetica", LINE); dots(560, 735, 470)
-        T(566, 463, d.get("ins_policy", ""), 10.5, "Helvetica-Bold", INK, maxw=165)
-        T(740, 466, "Date", 9.5, "Helvetica", LINE); dots(768, 908, 470)
-        T(774, 463, d.get("ins_date", ""), 10.5, "Helvetica-Bold", INK, maxw=132)
+        _pw = W("Policy No.", "Helvetica", 9.5); _dw = W("Date", "Helvetica", 9.5)
+        T(502, 466, "Policy No.", 9.5, "Helvetica", LINE); dots(506 + _pw, 745, 470)
+        T(512 + _pw, 463, d.get("ins_policy", ""), 10.5, "Helvetica-Bold", INK, maxw=745 - 516 - _pw)
+        T(752, 466, "Date", 9.5, "Helvetica", LINE); dots(756 + _dw, 908, 470)
+        T(762 + _dw, 463, d.get("ins_date", ""), 10.5, "Helvetica-Bold", INK, maxw=908 - 766 - _dw)
         field("Risk", 502, 491, 908, d.get("ins_risk"), 10.5, 9.5)
 
         # ---------------- service tax + notice ----------------
@@ -965,17 +1013,19 @@ def make_pdf(d):
             foot_lines.append(("Our Bank : ", ", ".join(x for x in (BANK, BRANCH) if x)))
             foot_lines.append(("", " ".join(x for x in ((f"A/c. No. {ACNO}" if ACNO else ""), (f"IFSC : {IFSC}" if IFSC else "")) if x)))
         n = max(len(items), 1)
-        y0 = TH + 46; ylim = TB - 14 - 30 * len(foot_lines)
-        step = min(46, (ylim - y0) / n)
-        fs = 13 if n <= 3 else 11.5 if n <= 6 else 10
+        ylim = TB - 16 - 30 * len(foot_lines) - (8 if foot_lines else 0)   # aakhri item ki line yahan tak
+        two = n <= 3                                                     # kam item ho to description 2 line mein
+        y0 = TH + 40
+        h = min(70 if two else 46, (ylim - y0) / max(n - (0 if two else 1), 1))
+        fs = max(7.5, min(13, h * KY * (0.42 if two else 0.8)))
         y = y0
         for it in items:
-            lines = hsplit(it["descr"], "Helvetica-Bold", fs, (XA - XD - 30) * KX)[:2] if n <= 3 else [it["descr"]]
+            lines = (hsplit(it["descr"], "Helvetica-Bold", fs, (XA - XD - 30) * KX)[:2] if two else [it["descr"]]) or [""]
             T((XP + XM) / 2, y, it["packages"], fs, "Helvetica-Bold", INK, "c", maxw=XM - XP - 10)
             T((XM + XD) / 2, y, it["packing"], fs, "Helvetica-Bold", INK, "c", maxw=XD - XM - 10)
-            for k_, ln in enumerate(lines or [""]):
-                T(XD + 18, y + k_ * 22, ln, fs, "Helvetica-Bold", INK, maxw=XA - XD - 30)
-            y += max(step, 22 * len(lines or [""]) + 12)
+            for k_, ln in enumerate(lines):
+                T(XD + 18, y + k_ * fs * 1.25 / KY, ln, fs, "Helvetica-Bold", INK, maxw=XA - XD - 30)
+            y += h
         for i, (lab, val) in enumerate(foot_lines):
             yy = TB - 14 - (len(foot_lines) - 1 - i) * 30
             T(XD + 14, yy, lab, 10, "Helvetica-Bold", LINE)
@@ -1193,6 +1243,8 @@ def edit_lr_cb(d):
     gm = gst_master()
     ss["f_cnor_gst"] = d.get("consignor_gst") or gm.get(_pkey(d.get("consignor")), "")
     ss["f_cnee_gst"] = d.get("consignee_gst") or gm.get(_pkey(d.get("consignee")), "")
+    for _k in ("f_cnor_gst", "f_cnee_gst", "f_cnor_addr", "f_cnee_addr"):
+        ss["_auto_" + _k] = ss.get(_k, "")
     try:
         ss["f_date"] = dt.date.fromisoformat(str(d.get("date")))
     except ValueError:
@@ -1248,7 +1300,7 @@ GST_STATES = {"01": "Jammu & Kashmir", "02": "Himachal Pradesh", "03": "Punjab",
     "24": "Gujarat", "26": "Dadra & Nagar Haveli and Daman & Diu", "27": "Maharashtra", "29": "Karnataka", "30": "Goa",
     "31": "Lakshadweep", "32": "Kerala", "33": "Tamil Nadu", "34": "Puducherry", "35": "Andaman & Nicobar Islands",
     "36": "Telangana", "37": "Andhra Pradesh", "38": "Ladakh", "97": "Other Territory"}
-MAX_BROWS = 6   # ek bill mein max bilty
+MAX_BROWS = 8   # ek bill mein max bilty (LR) - A4 par fit
 PAYERS = ["Consignor", "Consignee", "Third Party"]   # bill par "Payment By"
 
 def state_of(gstin, fallback=""):
@@ -1342,8 +1394,9 @@ def bill_party_save(name, addr, gstin, state="", tax=""):
     if not str(name).strip():
         return
     p = bill_parties()
-    old = p.get(_pkey(name), {})
-    p[_pkey(name)] = {"name": str(name).strip(), "addr": addr, "gstin": str(gstin or old.get("gstin", "")).strip().upper(),
+    key = next((k for k, v in p.items() if _pnorm(v.get("name") or k) == _pnorm(name)), _pkey(name))
+    old = p.get(key, {})
+    p[key] = {"name": str(name).strip(), "addr": addr, "gstin": str(gstin or old.get("gstin", "")).strip().upper(),
                       "state": state or old.get("state", ""), "tax": tax or old.get("tax", "")}
     kv_set(PARTY_KEY, json.dumps(p, ensure_ascii=False))
 
@@ -1507,8 +1560,11 @@ def make_bill_pdf(d, b):
     slots = []
     for i, r in enumerate(rows):
         slots.append(("row", i, r))
-        for ln in [x for x in str(r.get("descr", "") or "").split("\n") if x.strip()][:3]:
-            slots.append(("descr", i, ln.strip()))
+        dl = [x.strip() for x in str(r.get("descr", "") or "").split("\n") if x.strip()]
+        if len(rows) > 3 and dl:     # zyada LR ho to description ek hi line mein, taaki A4 par fit rahe
+            dl = ["  \u00b7  ".join(dl)]
+        for ln in dl[:3]:
+            slots.append(("descr", i, ln))
     nslot = max(len(slots), 8)
     rh = (TOT_T - HB) / nslot
     for k in range(nslot):   # descr wali line mein Weight/Rate/Amount ki khadi lakeer nahi (likhawat poori dikhe)
@@ -1518,7 +1574,7 @@ def make_bill_pdf(d, b):
                 L(xv, HB + k * rh, xv, HB + (k + 1) * rh, 1.0)
     for k in range(1, nslot):
         L(XS[0], HB + k * rh, XS[-1], HB + k * rh, 0.5)
-    fs = 13 if rh >= 52 else 11.5 if rh >= 40 else 10
+    fs = 13 if rh >= 52 else 11.5 if rh >= 40 else 10.5 if rh >= 30 else 9.5
     for k, (kind, i, r) in enumerate(slots):
         ym = HB + k * rh + rh / 2 + fs * 0.75
         if kind == "row":
@@ -1660,11 +1716,14 @@ def bill_from_form_cb(d):
 def _fill_party():
     """Party ka naam badla to uska yaad rakha hua address/GSTIN bhar do."""
     ss = st.session_state
-    p = bill_parties().get(_pkey(ss.get("b_buyer", "")))
+    _, p = party_find(ss.get("b_buyer", ""))
     if p:
+        if p.get("name"):
+            ss["b_buyer"] = p["name"]
         if p.get("addr"):
             ss["b_buyer_addr"] = p.get("addr", "")
-        ss["b_buyer_gstin"] = p.get("gstin", "")
+        if p.get("gstin") or not str(ss.get("b_buyer_gstin", "")).strip():
+            ss["b_buyer_gstin"] = p.get("gstin", "")
 
 def _bill_to_cb(d):
     ss = st.session_state
@@ -1677,6 +1736,14 @@ def _bill_to_cb(d):
         _fill_party()
     else:   # Third Party: naam khud likhein (naam likhte hi yaad rakha address aa jaata hai)
         ss["b_buyer"] = ""; ss["b_buyer_addr"] = ""; ss["b_buyer_gstin"] = ""
+
+def _pick_bill_party_cb():
+    ss = st.session_state
+    nm = ss.get("b_pick_party")
+    if nm and nm != "—":
+        ss["b_buyer"] = nm; ss["b_buyer_addr"] = ""; ss["b_buyer_gstin"] = ""
+        _fill_party()
+    ss["b_pick_party"] = "—"
 
 _RF = ("lr_no", "lr_date", "weight", "rate", "amount", "halting", "descr")
 
@@ -1714,20 +1781,55 @@ def _load_bill_state(d):
             ss["b_buyer_gstin"] = d.get("consignor_gst", "")
     ss["b_for"] = d["lr_no"]
 
+def lr_bill_map(rows):
+    """Har LR kis bill mein hai: {LR no: (bill no, jis LR par bill saved hai)} - ek bill mein kai LR ho sakti hain."""
+    out = {}
+    for x in rows:
+        b = x.get("bill") or {}
+        if not b.get("inv_no"):
+            continue
+        for n in (bill_lrs(b) or [x["lr_no"]]):
+            out[_norm_no(n)] = (b["inv_no"], x["lr_no"])
+    return out
+
+def _write_rows(rows):
+    ss = st.session_state
+    rows = rows[:MAX_BROWS] or [{}]
+    for i in range(MAX_BROWS):
+        _set_row(i, rows[i] if i < len(rows) else {})
+    ss["b_n"] = len(rows)
+
+def _sync_lrs(byno):
+    ss = st.session_state
+    have = {_norm_no(n): n for n in byno}
+    ss["b_lrs"] = [have[_norm_no(r["lr_no"])] for r in _get_rows() if _norm_no(r["lr_no"]) in have]
+
+def _lrs_cb(byno, primary):
+    """Multiselect se LR chuni/hatayi -> bill ki lines usi hisaab se (badli hui lines waise hi rehti hain)."""
+    ss = st.session_state
+    sel = list(ss.get("b_lrs") or [])
+    if primary not in sel:
+        sel.insert(0, primary)
+    cur = _get_rows()
+    keep = {_norm_no(r["lr_no"]): r for r in cur if r["lr_no"]}
+    known = {_norm_no(n) for n in byno}
+    manual = [r for r in cur if _norm_no(r["lr_no"]) not in known and any(r.values())]
+    _write_rows([keep.get(_norm_no(n)) or bill_row_from_lr(byno[n]) for n in sel] + manual)
+    _sync_lrs(byno)
+
 def _add_brow_cb(byno):
+    """Khaali line - us LR ke liye jo software mein nahi hai."""
     ss = st.session_state
     n = int(ss.get("b_n", 1))
-    if n >= MAX_BROWS:
-        return
-    pick = ss.get("b_add_pick")
-    _set_row(n, bill_row_from_lr(byno[pick]) if pick in byno else {})
-    ss["b_n"] = n + 1
+    if n < MAX_BROWS:
+        _set_row(n, {}); ss["b_n"] = n + 1
 
-def _del_brow_cb():
+def _del_brow_cb(byno):
     ss = st.session_state
     n = int(ss.get("b_n", 1))
     if n > 1:
         _set_row(n - 1, {}); ss["b_n"] = n - 1
+        _sync_lrs(byno)
 
 def bill_page():
     ss = st.session_state
@@ -1744,12 +1846,20 @@ def bill_page():
     if ss.get("b_pick") not in nos:
         ss["b_pick"] = nos[0]
     byno = {r["lr_no"]: r for r in rows}
-    st.selectbox("Kis LR (bilty) ka bill?", nos, key="b_pick",
-                 format_func=lambda n: f"{n} | {byno[n]['consignor']} → {byno[n]['consignee']} | Rs {byno[n]['freight']}"
-                                       + ("  ✅ Bill: " + str(byno[n]['bill'].get('inv_no')) if byno[n].get('bill') else ""))
+    bmap = lr_bill_map(rows)
+    def _lab(n):
+        x = byno[n]; t = f"{n} | {x['consignor']} → {x['consignee']} | {x['frm']} → {x['to']} | Rs {x['freight']}"
+        if _norm_no(n) in bmap:
+            t += f"  ✅ Bill {bmap[_norm_no(n)][0]}"
+        return t
+    st.selectbox("Kis LR (bilty) ka bill? (pehli LR)", nos, key="b_pick", format_func=_lab)
     d = byno[ss["b_pick"]]
     if ss.get("b_for") != d["lr_no"]:
         _load_bill_state(d)
+        _sync_lrs(byno)
+    inb = bmap.get(_norm_no(d["lr_no"]))
+    if inb and _norm_no(inb[1]) != _norm_no(d["lr_no"]):
+        st.info(f"Ye LR pehle se Bill {inb[0]} mein hai (wo bill LR {inb[1]} chun kar khulega).")
     if d.get("bill"):
         st.caption(f"Is LR ka bill {d['bill'].get('inv_no')} pehle se bana hai - badlaav karke dobara save/download kar sakte hain.")
 
@@ -1768,11 +1878,22 @@ def bill_page():
                   key="b_buyer", on_change=_fill_party, placeholder="jaise Adarshini Enterprises" if third else "")
     if third and not str(ss.get("b_buyer", "")).strip():
         st.warning("Third Party ka naam likhein - bill isi naam se banega.")
+    if third:
+        ss.setdefault("b_pick_party", "—")
+        st.selectbox("📇 Ya saved party chunein", ["—"] + party_names(), key="b_pick_party", on_change=_pick_bill_party_cb)
     g1, g2 = st.columns([2, 1])
-    g1.text_input("Address / City (jaise Kolkata W.B.)", key="b_buyer_addr")
+    g1.text_input("Address / City (apne aap aata hai)", key="b_buyer_addr")
     g2.text_input("Party GSTIN (ho to)", key="b_buyer_gstin")
 
-    st.markdown("**Bilty ki lines** (S.No · Bilty No · Weight · Rate · Amount · Halting)")
+    st.markdown("**📑 Is bill mein kaun kaun si LR?** (ek bill mein 1 se zyada LR - max " + str(MAX_BROWS) + ")")
+    st.multiselect("Bill mein LR chunein", nos, key="b_lrs", format_func=_lab, max_selections=MAX_BROWS,
+                   on_change=_lrs_cb, args=(byno, d["lr_no"]), label_visibility="collapsed",
+                   placeholder="LR number chunein - jitni chahein")
+    clash = [f"{n} (Bill {bmap[_norm_no(n)][0]})" for n in ss.get("b_lrs", [])
+             if _norm_no(n) in bmap and _norm_no(bmap[_norm_no(n)][1]) != _norm_no(d["lr_no"])]
+    if clash:
+        st.warning("⚠️ Ye LR pehle se doosre bill mein hain: " + ", ".join(clash))
+    st.markdown("**Bilty ki lines** (S.No · Bilty No · Weight · Rate · Amount · Halting) - zarurat ho to badal sakte hain")
     for i in range(int(ss.get("b_n", 1))):
         with st.container(border=True):
             a, b_, c_ = st.columns([1.2, 1.2, 1])
@@ -1784,14 +1905,11 @@ def bill_page():
             f_.text_input("Amount Rs.", key=f"b_r{i}_amount")
             g_.text_input("Halting Rs.", key=f"b_r{i}_halting")
             st.text_area("Description (Ex. ... to ... / Truck No)", key=f"b_r{i}_descr", height=68)
-    others = [n for n in nos if n not in {ss.get(f"b_r{i}_lr_no") for i in range(int(ss.get("b_n", 1)))}]
-    if int(ss.get("b_n", 1)) < MAX_BROWS:
-        a1, a2 = st.columns([2, 1])
-        a1.selectbox("Is bill mein doosri bilty jodein", ["(khaali line)"] + others, key="b_add_pick",
-                     format_func=lambda n: n if n == "(khaali line)" else f"{n} | {byno[n]['consignor']} | {byno[n]['frm']} → {byno[n]['to']}")
-        a2.button("➕ Bilty jodein", use_container_width=True, on_click=_add_brow_cb, args=(byno,))
-    if int(ss.get("b_n", 1)) > 1:
-        st.button("➖ Aakhri bilty line hatayein", on_click=_del_brow_cb)
+    a1, a2 = st.columns(2)
+    a1.button("➕ Khaali line (jo LR software mein nahi)", use_container_width=True, on_click=_add_brow_cb, args=(byno,),
+              disabled=int(ss.get("b_n", 1)) >= MAX_BROWS)
+    a2.button("➖ Aakhri line hatayein", use_container_width=True, on_click=_del_brow_cb, args=(byno,),
+              disabled=int(ss.get("b_n", 1)) <= 1)
     st.text_input("AMT. RECD. (jitna paisa mila, khaali bhi chhod sakte hain)", key="b_amt_recd")
     st.checkbox("✍️ Seal + signature lagayein", key="b_sign")
 
@@ -2485,11 +2603,17 @@ if page == "Naya LR":
         st.warning(f"⚠️ LR {st.session_state['f_lr_no'].strip()} pehle se ban chuki hai! Naya LR number daalein, "
                    "ya purani LR badalni ho to 'Saved LR' se Edit karein.")
     for who, gk, ak in (("consignor", "f_cnor_gst", "f_cnor_addr"), ("consignee", "f_cnee_gst", "f_cnee_addr")):
-        st.text_input(who.capitalize(), key="f_" + who, on_change=_party_gst_cb, args=(who,))
+        p1, p2 = st.columns([2, 1])
+        p1.text_input(who.capitalize(), key="f_" + who, on_change=_party_gst_cb, args=(who,),
+                      help="Pehle se saved party ka naam likhte hi uska GSTIN aur city apne aap bhar jaata hai")
+        st.session_state.setdefault("pick_" + who, "—")
+        p2.selectbox("📇 Saved party", ["—"] + party_names(), key="pick_" + who, on_change=_pick_party_cb, args=(who,))
         n1, n2 = st.columns([2, 1])
         n1.text_input(f"{who.capitalize()} - city / address (doosri line)", key=ak, placeholder="jaise Raipur")
         n2.text_input(f"{who.capitalize()} GSTIN", key=gk, on_change=_gst_upper_cb, args=(gk,),
                       placeholder="ek baar daalne par yaad rahega")
+        if str(st.session_state.get(gk, "")).strip() and st.session_state.get(gk) == st.session_state.get("_auto_" + gk):
+            n2.caption("✅ Saved party se apne aap bhara")
         g = str(st.session_state.get(gk, "")).strip()
         if g and not GSTIN_RE.match(g):
             n2.caption("⚠️ GSTIN sahi nahi lag raha (15 akshar, jaise 22AAACJ7097D1ZQ)")
