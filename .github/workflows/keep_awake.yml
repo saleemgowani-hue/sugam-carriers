@@ -17,4 +17,4 @@ jobs:
       - run: pip install playwright && python -m playwright install --with-deps chromium
       - run: python keep_awake.py
         env:
-          APP_URL: https://sugam-carrier.streamlit.app
+          APP_URL: https://sugam-carriers.streamlit.app

@@ -4,7 +4,7 @@ App so gayi ho to "Yes, get this app back up!" button daba kar jagaata hai."""
 import os, sys, time
 from playwright.sync_api import sync_playwright
 
-URL = os.environ.get("APP_URL", "https://sugam-carrier.streamlit.app").rstrip("/") + "/"
+URL = os.environ.get("APP_URL", "https://sugam-carriers.streamlit.app").rstrip("/") + "/"
 
 def main():
     with sync_playwright() as p:
