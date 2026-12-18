@@ -7,12 +7,12 @@ import streamlit as st
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.pdfgen import canvas
 
-st.set_page_config(page_title="Sugam Carriers - Voice LR", page_icon="🚚", layout="centered")
+st.set_page_config(page_title="Sugam Carrier - Voice LR", page_icon="🚚", layout="centered")
 try:
     S = dict(st.secrets)
 except Exception:
     S = {}
-COMPANY = S.get("COMPANY_NAME", "Sugam Carriers")
+COMPANY = S.get("COMPANY_NAME", "Sugam Carrier")
 ADDRESS = S.get("COMPANY_ADDRESS", "")
 PREFIX = S.get("LR_PREFIX", "LR")
 import os
@@ -40,9 +40,9 @@ def parties():
     with db() as c:
         return [r[0] for r in c.execute("select name from parties order by name")]
 
-# Sugam Carriers ki details (sample LR + bill se). GSTIN cancel hai, bank details kati hui thi - isliye khaali.
+# Sugam Carrier ki details (sample LR + bill se). GSTIN cancel hai, bank details kati hui thi - isliye khaali.
 # Company Details tab se badal sakte hain (GSTIN / bank daalne par hi LR-bill par chhapenge).
-DEF = {"COMPANY_NAME": "Sugam Carriers", "TAGLINE": "(FLEET OWNERS, TRANSPORT CONTRACTORS)", "TOP_LINE": "JAI MATA DI",
+DEF = {"COMPANY_NAME": "Sugam Carrier", "TAGLINE": "(FLEET OWNERS, TRANSPORT CONTRACTORS)", "TOP_LINE": "JAI MATA DI",
        "COMPANY_ADDRESS": "Opp. R.K. Structure, Sondongri, Ring Road No. 2, RAIPUR (C.G.) 492099",
        "GSTIN": "", "PAN": "AWSPM9123G", "EMAIL": "splraipur@gmail.com",
        "MOBILES": "91835-28778", "JURISDICTION": "Raipur",
@@ -50,7 +50,7 @@ DEF = {"COMPANY_NAME": "Sugam Carriers", "TAGLINE": "(FLEET OWNERS, TRANSPORT CO
        "LR_PREFIX": "", "LR_START": "1", "WA_TO": "919183528778", "BILL_PREFIX": "", "BILL_START": "1", "PAPER_TINT": "0"}
 
 def cfg(key, default=""):
-    """Pehle app ki Company Details (database), phir secrets.toml, phir Sugam Carriers ki default details."""
+    """Pehle app ki Company Details (database), phir secrets.toml, phir Sugam Carrier ki default details."""
     with db() as c:
         r = c.execute("select v from settings where k=?", (key,)).fetchone()
     return r[0] if r and r[0] not in (None, "") else str(S.get(key, DEF.get(key, default)) or default)
@@ -695,7 +695,7 @@ LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logo.png")
 SIGN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "signature.png")
 SEAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "seal.png")   # mohar + sign (agar upload ki ho)
 has_sign = lambda: os.path.exists(SEAL) or os.path.exists(SIGN)
-# Sugam Carriers ka LR (Consignment Note): A4 landscape. Design grid 1600 x 1200 (LR ki photo jaisa), page par fit.
+# Sugam Carrier ka LR (Consignment Note): A4 landscape. Design grid 1600 x 1200 (LR ki photo jaisa), page par fit.
 PW, PH = 842.0, 595.0
 KX, KY = PW / 1600.0, PH / 1200.0
 K = KX
@@ -1239,7 +1239,7 @@ if "lr" in st.query_params:
     st.stop()
 
 
-# ---------- BILL (Sugam Carriers ka freight bill - peeli bill jaisa format) ----------
+# ---------- BILL (Sugam Carrier ka freight bill - peeli bill jaisa format) ----------
 # GSTIN cancel hai, isliye bill par GST/tax nahi. Ek bill mein ek ya zyada bilty (LR) ki lines.
 GST_STATES = {"01": "Jammu & Kashmir", "02": "Himachal Pradesh", "03": "Punjab", "04": "Chandigarh", "05": "Uttarakhand",
     "06": "Haryana", "07": "Delhi", "08": "Rajasthan", "09": "Uttar Pradesh", "10": "Bihar", "11": "Sikkim",
@@ -2408,7 +2408,7 @@ login_gate()
 # ---------- UI ----------
 init()   # yahan, taaki saare helper functions pehle ban chuke hon (warna agla LR number galat aata tha)
 st.title("🚚 Bolkar LR Bharein")
-st.caption("Sugam Carriers  |  SN Softech Solutions - Voice to LR")
+st.caption("Sugam Carrier  |  SN Softech Solutions - Voice to LR")
 st.caption(cfg("COMPANY_NAME"))
 # Bill wala hissa ON/OFF - sirf Streamlit Secrets se (BILL_ENABLED = true / false). Customer ise nahi badal sakta.
 BILL_ON = str(S.get("BILL_ENABLED", "true")).strip().lower() not in ("false", "0", "no", "off")

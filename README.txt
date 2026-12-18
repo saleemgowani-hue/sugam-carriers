@@ -1,11 +1,11 @@
-SUGAM CARRIERS - VOICE LR
+SUGAM CARRIER - VOICE LR
 SN Softech Solutions  (Smart Software Solutions for Growing Businesses)
 
-Bolkar (voice se) LR, PDF, Bill, Register aur Reports - LR aur Bill Sugam Carriers ke apne format mein.
+Bolkar (voice se) LR, PDF, Bill, Register aur Reports - LR aur Bill Sugam Carrier ke apne format mein.
 
-SUGAM CARRIERS KE LIYE KYA ALAG HAI
+SUGAM CARRIER KE LIYE KYA ALAG HAI
 - LR (Consignment Note) bilkul Sugam ke gulabi LR jaisa: JAI MATA DI, Subject to Raipur Jurisdiction, PAN, logo,
-  SUGAM CARRIERS (orange), (FLEET OWNERS, TRANSPORT CONTRACTORS), address, Email, CAUTION, CONSIGNMENT NOTE (No./Date),
+  SUGAM CARRIER (orange), (FLEET OWNERS, TRANSPORT CONTRACTORS), address, Email, CAUTION, CONSIGNMENT NOTE (No./Date),
   INSURANCE box, NOTICE, "Service Tax will be paid by CONSIGNOR / CONSIGNEE", AT OWNER'S RISK. A4 landscape.
 - Naye details: Mob. 91835-28778, Email splraipur@gmail.com. GSTIN cancel hai isliye LR/bill par GSTIN nahi chhapta.
   Bank details bhi kati hui thi, isliye nahi chhapti (Company Details mein bharne par hi chhapengi).
@@ -16,7 +16,7 @@ SUGAM CARRIERS KE LIYE KYA ALAG HAI
   Right side: Freight, St. Charges, Gen. Charges, TOTAL, Advance, BALANCE (apne aap jodta hai).
 - To pay / TBB / Paid aur Consignor / Consignee - jo chuna ho us par LR mein gol ghera lagta hai.
 - Insurance (khud chunein): "Insure nahi kiya" / "Insure kiya hai" + Company, Policy No., Date, Risk.
-- Footer: Invoice No., Value, QR, "For, SUGAM CARRIERS", Signature of Booking Official.
+- Footer: Invoice No., Value, QR, "For, SUGAM CARRIER", Signature of Booking Official.
 - LR PDF mein 4 copy (4 page): Consignee, Consignor, Driver, Transporter. Form mein kam kar sakte hain.
 - Naya logo (SC) zip mein hai: logo.png. Badalna ho to Company Details tab se.
 - Seal/signature abhi nahi hai. Company Details > "Seal + signature" mein mohar ki photo daalein to LR aur bill dono par lagegi.
@@ -25,7 +25,7 @@ SUGAM CARRIERS KE LIYE KYA ALAG HAI
 BILL (Sugam ka peela bill format)
 - Menu "🧾 Bill", ya LR form / Saved LR mein "🧾 Is LR ka Bill banayein".
 - Bill: M/s (party + city), BILL No., Date, table S.No | BILTY NO. | WEIGHT | RATE | AMOUNT | HALTING | Total,
-  neeche "Ex. Raipur to Angul / Truck No - ..." ki line, TOTAL, AMT. RECD., Rupees (shabdon mein), For, SUGAM CARRIERS.
+  neeche "Ex. Raipur to Angul / Truck No - ..." ki line, TOTAL, AMT. RECD., Rupees (shabdon mein), For, SUGAM CARRIER.
 - Ek bill mein ek se zyada bilty: "Is bill mein doosri bilty jodein" se doosri saved LR chunein (max 6), ya khaali line jodein.
 - PAYMENT KAUN KAREGA: Consignor / Consignee / Third Party. Bill usi ke naam (M/s) banta hai aur bill par
   "Payment By" mein uske aage tick lagta hai. Third Party chunein to uska naam (aur city/GSTIN) likhein.

@@ -1,4 +1,4 @@
-"""Sugam Carriers Voice LR - Streamlit app ko jagaaye rakhta hai.
+"""Sugam Carrier Voice LR - Streamlit app ko jagaaye rakhta hai.
 GitHub Actions har 4 ghante chalata hai (.github/workflows/keep_awake.yml).
 App so gayi ho to "Yes, get this app back up!" button daba kar jagaata hai."""
 import os, sys, time
