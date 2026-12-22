@@ -2014,6 +2014,26 @@ def _load_bill_state(d):
             ss["b_buyer_gstin"] = d.get("consignor_gst", "")
     ss["b_for"] = d["lr_no"]
 
+def _pick_no(v, opts):
+    """Dropdown ka value wapas LR/Bill number mein. Streamlit dikhne wali likhawat se pehchanta hai - likhawat badle
+    (jaise bill save hone par '✅ Bill' juda) to poori line aa jaati hai; uska pehla hissa (' | ' se pehle) number hai."""
+    if v in opts:
+        return v
+    head = _norm_no(str(v or "").split(" | ")[0])
+    return next((o for o in opts if _norm_no(o) == head), None)
+
+def _fix_pick(key, opts, multi=False, default=None):
+    """Widget banne se pehle uski value saaf karo, taaki galat value se error na aaye."""
+    ss = st.session_state
+    if key not in ss:
+        return
+    if multi:
+        vals = [_pick_no(v, opts) for v in (ss.get(key) or [])]
+        ss[key] = list(dict.fromkeys(v for v in vals if v is not None))
+    else:
+        v = _pick_no(ss.get(key), opts)
+        ss[key] = v if v is not None else (default if default is not None else (opts[0] if opts else None))
+
 def lr_bill_map(rows):
     """Har LR kis bill mein hai: {LR no: (bill no, jis LR par bill saved hai)} - ek bill mein kai LR ho sakti hain."""
     out = {}
@@ -2040,7 +2060,7 @@ def _sync_lrs(byno):
 def _lrs_cb(byno, primary):
     """Multiselect se LR chuni/hatayi -> bill ki lines usi hisaab se (badli hui lines waise hi rehti hain)."""
     ss = st.session_state
-    sel = list(ss.get("b_lrs") or [])
+    sel = list(dict.fromkeys(x for x in (_pick_no(v, list(byno)) for v in (ss.get("b_lrs") or [])) if x))
     if primary not in sel:
         sel.insert(0, primary)
     cur = _get_rows()
@@ -2080,13 +2100,16 @@ def bill_page():
         ss["b_pick"] = nos[0]
     byno = {r["lr_no"]: r for r in rows}
     bmap = lr_bill_map(rows)
-    def _lab(n):
-        x = byno[n]; t = f"{n} | {x['consignor']} → {x['consignee']} | {x['frm']} → {x['to']} | Rs {x['freight']}"
-        if _norm_no(n) in bmap:
-            t += f"  ✅ Bill {bmap[_norm_no(n)][0]}"
-        return t
+    def _lab(n):   # likhawat badalni nahi chahiye (bill save hone par bhi) - warna dropdown ka chuna hua kho jaata hai
+        x = byno.get(n) or {}
+        return f"{n} | {x.get('consignor', '')} → {x.get('consignee', '')} | {x.get('frm', '')} → {x.get('to', '')}"
+    _fix_pick("b_pick", nos)
+    _fix_pick("b_lrs", nos, multi=True)
     st.selectbox("Kis LR (bilty) ka bill? (pehli LR)", nos, key="b_pick", format_func=_lab)
     d = byno[ss["b_pick"]]
+    _billed = [f"{n} (Bill {bmap[_norm_no(n)][0]})" for n in nos[:40] if _norm_no(n) in bmap]
+    if _billed:
+        st.caption("✅ Bill ban chuka: " + ", ".join(_billed[:12]) + (" ..." if len(_billed) > 12 else ""))
     if ss.get("b_for") != d["lr_no"]:
         _load_bill_state(d)
         _sync_lrs(byno)
@@ -2431,9 +2454,12 @@ def saved_bills_page():
         st.info("In filters mein koi bill nahi mila."); return
     import pandas as pd
     st.dataframe(pd.DataFrame(table), hide_index=True, use_container_width=True)
-    idx = st.selectbox("Bill chunein", range(len(shown)), key="sb_pick",
-                       format_func=lambda i: f"{shown[i]['bill'].get('inv_no')} | {shown[i]['bill'].get('buyer')} | LR {shown[i]['lr_no']} | Rs {table[i]['Bill Total']}")
-    r = shown[idx]; b = r["bill"]
+    _sb_by = {x["lr_no"]: x for x in shown}
+    _sb_opts = list(_sb_by)
+    _fix_pick("sb_pick", _sb_opts)
+    pick = st.selectbox("Bill chunein", _sb_opts, key="sb_pick",
+                        format_func=lambda n: f"{n} | Bill {_sb_by[n]['bill'].get('inv_no')} | {_sb_by[n]['bill'].get('buyer')}" if n in _sb_by else str(n))
+    r = _sb_by[pick]; b = r["bill"]
     try:
         pdf = make_bill_pdf(r, b)
     except Exception as e:
@@ -3072,8 +3098,12 @@ if page == "Saved LR":
         st.dataframe(df, use_container_width=True, hide_index=True)
         if shown:
             copy_choice("ncopy_saved")
-            idx = st.selectbox("Edit karne ke liye LR chunein", range(len(shown)), key="lr_pick",
-                               format_func=lambda i: f"{shown[i]['lr_no']} | {_dd(shown[i]['date'])} | {shown[i]['consignee']}")
+            _lr_by = {x["lr_no"]: x for x in shown}
+            _lr_opts = list(_lr_by)
+            _fix_pick("lr_pick", _lr_opts)
+            _pk = st.selectbox("Edit karne ke liye LR chunein", _lr_opts, key="lr_pick",
+                               format_func=lambda n: f"{n} | {_dd(_lr_by[n]['date'])} | {_lr_by[n]['consignee']}" if n in _lr_by else str(n))
+            idx = shown.index(_lr_by[_pk])
             e1, e2 = st.columns(2)
             e1.button("✏️ Ye LR edit karein / PDF dobara banayein", type="primary", use_container_width=True,
                       on_click=edit_lr_cb, args=(shown[idx],))
