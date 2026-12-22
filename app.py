@@ -73,7 +73,7 @@ def _chk(r):
         raise RuntimeError(f"Supabase {r.status_code}: {r.text[:300]}")
 
 def lr_pack(d):
-    o = {k: d.get(k, "") for k in KEYS + ["cweight", "date", "ftype", "wunit", "cunit", "consignor_gst", "consignee_gst", "gst_payer", "insured"]}
+    o = {k: d.get(k, "") for k in KEYS + ["cweight", "date", "ftype", "wunit", "cunit", "consignor_gst", "consignee_gst", "gst_payer", "insured", "runit"]}
     o["copies"] = d.get("copies") or list(ALL_COPIES)
     o["sign"] = bool(d.get("sign", True)); o["items"] = d.get("items") or []
     if d.get("bill"):
@@ -137,7 +137,7 @@ def lr_get(no):
 def lr_save(d):
     """Naya LR jodta hai ya wahi LR number ho to usi ko update karta hai."""
     try:
-        _lr_parties.clear()
+        _lr_parties.clear(); place_names.clear()
     except Exception:
         pass
     if "bill" not in d:   # LR edit karne par uska bana hua bill na mite
@@ -377,6 +377,97 @@ CORE_KEYS = ["consignor", "consignee", "frm", "to", "truck", "driver_name", "dri
 GST_PAYERS = ["Consignor", "Consignee"]
 INS_OPTS = ["", "Not Insured", "Insured"]
 COPY_LIST = ["CONSIGNEE COPY", "CONSIGNOR COPY", "DRIVER COPY", "TRANSPORTER COPY"]
+RATE_UNITS = {"MT": "Per MT", "KG": "Per KG", "FIXED": "Fixed"}
+
+def rate_amount(qty, rate, unit):
+    """Weight x Rate (MT/KG badal kar). Fixed ho to rate hi amount. Na bane to None."""
+    r = num(rate)
+    if not r:
+        return None
+    unit = str(unit or "").upper()
+    if unit == "FIXED":
+        return round(r, 2)
+    m = re.match(r"\s*([\d,]*\.?\d+)\s*([A-Za-z]*)", str(qty or ""))
+    if not m:
+        return None
+    q = float(m.group(1).replace(",", "")); qu = m.group(2).upper() or "KG"
+    if qu == "MT" and unit == "KG":
+        q *= 1000
+    elif qu == "KG" and unit == "MT":
+        q /= 1000
+    return round(q * r, 2)
+
+def rate_txt(d):
+    """LR/bill par rate: '2500/MT', '2.50/KG', 'Fixed'. Purane LR ka likha hua rate waisa hi."""
+    r = str(d.get("rate", "") or "").strip()
+    u = str(d.get("runit") or "").upper()
+    if not u:
+        return r
+    if u == "FIXED":
+        return "Fixed"
+    if not r:
+        return ""
+    return (f"{num(r):g}" if re.fullmatch(r"[\d,]*\.?\d+", r) else r) + "/" + u
+
+def split_rate(txt):
+    """Bola/likha rate '1200 per MT', '2.5/kg', 'fixed' -> (number text, unit ya '')."""
+    t = str(txt or "").strip()
+    u = "FIXED" if re.search(r"fix", t, re.I) else "KG" if re.search(r"\bkg|kilo", t, re.I) else "MT" if re.search(r"\bmt\b|ton", t, re.I) else ""
+    m = re.search(r"[\d,]*\.?\d+", t)
+    return (m.group(0).replace(",", "") if m else ("" if u == "FIXED" else t)), u
+
+def _lr_rate_cb():
+    """Rate / unit / weight badla to Freight = Weight x Rate."""
+    ss = st.session_state
+    r, u = split_rate(ss.get("f_rate"))
+    if u:   # '1200/MT' likha to box mein sirf 1200, unit list mein
+        ss["f_runit"] = u; ss["f_rate"] = r
+    w, wu = parse_wt(ss.get("f_weight", ""))
+    a = rate_amount(f"{w} {wu}" if w else "", ss.get("f_rate"), ss.get("f_runit"))
+    if a is not None:
+        ss["f_freight"] = f"{a:.2f}".rstrip("0").rstrip(".")
+
+# ---------- LR copies: 1 ya 4 (choice yaad rehti hai - laptop aur online dono) ----------
+COPY_KEY = "__LR_COPY_MODE__"
+def lr_copy_mode():
+    try:
+        ss = st.session_state
+        if "lr_ncopy" not in ss:
+            ss["lr_ncopy"] = "1" if str(kv_get(COPY_KEY) or "") == "1" else "all"
+        return ss["lr_ncopy"]
+    except Exception:
+        return "all"
+
+def lr_copy_list():
+    return ["CONSIGNEE COPY"] if lr_copy_mode() == "1" else list(ALL_COPIES)
+
+def _ncopy_cb(wkey):
+    v = st.session_state.get(wkey, "all")
+    st.session_state["lr_ncopy"] = v
+    try:
+        kv_set(COPY_KEY, v)
+    except Exception:
+        pass
+
+def copy_choice(wkey):
+    """LR PDF ki copies (Naya LR, Saved LR - ek hi choice, yaad rehti hai)."""
+    st.session_state[wkey] = lr_copy_mode()
+    st.radio("LR PDF mein kitni copies?", ["1", "all"], key=wkey, horizontal=True, on_change=_ncopy_cb, args=(wkey,),
+             format_func=lambda v: "1 copy (Consignee)" if v == "1" else "4 copies (Consignee, Consignor, Driver, Transporter)")
+
+@st.cache_data(ttl=120, show_spinner=False)
+def place_names():
+    """From / To dropdown: purani LR ki jagah ke naam."""
+    seen = {}
+    try:
+        for x in lr_all():
+            for n in (x.get("frm"), x.get("to")):
+                n = re.sub(r"\s+", " ", str(n or "")).strip()
+                if n and _pkey(n) not in seen:
+                    seen[_pkey(n)] = n
+    except Exception:
+        pass
+    return sorted(seen.values(), key=str.upper)
 def init():
     for k in KEYS:
         st.session_state.setdefault("f_" + k, "")
@@ -388,6 +479,7 @@ def init():
     st.session_state.setdefault("f_gst_payer", "Consignor")
     st.session_state.setdefault("f_insured", "")
     st.session_state.setdefault("f_copies", list(ALL_COPIES))
+    st.session_state.setdefault("f_runit", "MT")
     st.session_state.setdefault("f_date", dt.date.today())
     st.session_state.setdefault("f_cnor_gst", ""); st.session_state.setdefault("f_cnee_gst", "")
     if not st.session_state["f_lr_no"]:
@@ -442,6 +534,18 @@ def apply(d):
     if ins in ("insured", "not insured"):
         st.session_state["f_insured"] = "Insured" if ins == "insured" else "Not Insured"
         filled.append("Insurance")
+    ss_ = st.session_state
+    if str(ss_.get("f_rate", "")).strip():   # bola hua rate: '1200 per MT' -> 1200 + Per MT, freight na bola ho to Weight x Rate
+        _r, _u = split_rate(ss_["f_rate"])
+        if _u:
+            ss_["f_runit"] = _u; ss_["f_rate"] = _r
+        elif str(ss_.get("f_weight", "")).strip().lower().startswith("fix"):
+            ss_["f_runit"] = "FIXED"
+        if not num(ss_.get("f_freight")):
+            _w, _wu = parse_wt(ss_.get("f_weight", ""))
+            _a = rate_amount(f"{_w} {_wu}" if _w else "", ss_.get("f_rate"), ss_.get("f_runit"))
+            if _a is not None:
+                ss_["f_freight"] = f"{_a:.2f}".rstrip("0").rstrip(".")
     try:
         if d.get("date"):
             st.session_state["f_date"] = dt.date.fromisoformat(d["date"])
@@ -535,7 +639,7 @@ import re, base64, hmac, hashlib, zlib
 _F = ["lr_no", "date", "frm", "to", "consignor", "consignee", "truck", "weight", "cweight", "ftype",
       "freight", "advance", "rate", "stch", "gench", "value", "invoice",
       "driver_name", "driver_mobile", "ewaybill", "gst_payer", "cnor_addr", "cnee_addr",
-      "insured", "ins_company", "ins_policy", "ins_date", "ins_risk"]
+      "insured", "ins_company", "ins_policy", "ins_date", "ins_risk", "runit"]
 
 def _qr_secret():
     return str(S.get("QR_SECRET") or "sn-voice-lr").encode()
@@ -785,7 +889,7 @@ def make_pdf(d):
     JURIS = cfg("JURISDICTION")
     PAN, GST = cfg("PAN"), cfg("GSTIN")
     BANK, BRANCH, ACNO, IFSC = cfg("BANK_NAME"), cfg("BANK_BRANCH"), cfg("BANK_AC"), cfg("BANK_IFSC")
-    copies = [x for x in (d.get("copies") or []) if x] or list(ALL_COPIES)
+    copies = lr_copy_list()   # 1 ya 4 copy - user ki choice
     tint = tint_on()
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=(PW, PH))
@@ -992,7 +1096,7 @@ def make_pdf(d):
         # rate + freight type (pehli patli line), phir charges
         R0 = TH + 44
         L(XR, R0, XE, R0, 0.8)
-        T((XR + XRS) / 2, TH + 30, d.get("rate", ""), 12, "Helvetica-Bold", INK, "c", maxw=XRS - XR - 8)
+        T((XR + XRS) / 2, TH + 30, rate_txt(d), 12, "Helvetica-Bold", INK, "c", maxw=XRS - XR - 8)
         T((XRS + XPS) / 2, TH + 30, (d.get("ftype") or "").upper(), 13, "Helvetica-Bold", INK, "c", maxw=XPS - XRS - 10)
         bal = (total - adv) if (total or adv) else 0
         charges = [("Freight", d.get("freight")), ("St. Charges", d.get("stch")), ("Gen. Charges", d.get("gench")),
@@ -1271,6 +1375,7 @@ def edit_lr_cb(d):
     ss["f_gst_payer"] = d.get("gst_payer") if d.get("gst_payer") in GST_PAYERS else "Consignor"
     ss["f_insured"] = d.get("insured") if d.get("insured") in INS_OPTS else ""
     ss["f_copies"] = [x for x in (d.get("copies") or []) if x in COPY_LIST] or list(ALL_COPIES)
+    ss["f_runit"] = d.get("runit") if d.get("runit") in RATE_UNITS else ("FIXED" if d.get("wunit") == "Fixed" else "MT")
     ss["f_weight"] = wtxt(d, "weight")
     ss["f_sign"] = bool(d.get("sign", True))
     gm = gst_master()
@@ -1296,6 +1401,7 @@ def reset_form():
     st.session_state["f_ftype"] = "TBB"
     st.session_state["f_gst_payer"] = "Consignor"
     st.session_state["f_insured"] = ""
+    st.session_state["f_runit"] = "MT"
     st.session_state["f_cnor_gst"] = ""; st.session_state["f_cnee_gst"] = ""
     st.session_state["spoken"] = ""
     st.session_state["last_audio"] = None
@@ -1514,7 +1620,7 @@ def next_bill_no():
 
 def bill_row_from_lr(d):
     """LR se bill ki ek line: Bilty No + date, weight, rate, amount, descr (Ex. X to Y / Truck No)."""
-    rate = str(d.get("rate") or "").strip()
+    rate = rate_txt(d)
     if not rate and d.get("wunit") == "Fixed":
         rate = "Fixed"
     tot = lr_total(d)
@@ -1690,6 +1796,10 @@ def make_bill_pdf(d, b):
     c.rect(X(XS[5]), Y(TOT_B + 64), (XS[-1] - XS[5]) * KX_, 58 * KY_, stroke=1, fill=0)
     if num(b.get("amt_recd")):
         T(XS[-1] - 14, TOT_B + 44, inr(b.get("amt_recd")), 14, "Helvetica-Bold", INK_, "r")
+    if str(b.get("remarks", "") or "").strip():   # AMT. RECD. ke baayen
+        T(48, TOT_B + 44, "Remarks :", 11, "Helvetica-Bold")
+        T(48 + W("Remarks :", "Helvetica-Bold", 11) + 10, TOT_B + 44, str(b["remarks"]).strip(), 11.5, "Helvetica-Bold", INK_,
+          maxw=XS[5] - 230 - 48 - W("Remarks :", "Helvetica-Bold", 11))
     # Rupees in words
     T(48, 1108, "Rupees", 11, "Helvetica-Bold")
     dots(118, 1150, 1112)
@@ -1719,7 +1829,7 @@ def make_bill_pdf(d, b):
 
 # ---- Bill ka QR: scan karne par yahi bill khulta hai (LR wale QR jaisa) ----
 def bill_token(d, b, short=False):
-    bb = {k: b.get(k, "") for k in ("inv_no", "inv_date", "buyer", "buyer_addr", "buyer_gstin", "amt_recd", "bill_to")}
+    bb = {k: b.get(k, "") for k in ("inv_no", "inv_date", "buyer", "buyer_addr", "buyer_gstin", "amt_recd", "bill_to", "remarks")}
     bb["sign"] = 1 if b.get("sign", True) else 0
     bb["rows"] = [{k: (str(r.get(k, "") or "")[:60] if short and k == "descr" else r.get(k, ""))
                    for k in ("lr_no", "lr_date", "weight", "rate", "amount", "halting", "descr")} for r in (b.get("rows") or [])]
@@ -1801,7 +1911,7 @@ def bill_save_problem(d, b, rows=None):
 
 def bill_saved_same(d, b):
     try:
-        old = (lr_get(d["lr_no"]) or {}).get("bill") or {}
+        old = dict((lr_get(d["lr_no"]) or {}).get("bill") or {})
         f = lambda x: json.dumps(x, ensure_ascii=False, sort_keys=True, default=str)
         return bool(old) and f(old) == f(b)
     except Exception:
@@ -1858,6 +1968,18 @@ def _pick_bill_party_cb():
 
 _RF = ("lr_no", "lr_date", "weight", "rate", "amount", "halting", "descr")
 
+def _brow_rate_cb(i):
+    """Bill line: Rate ya Weight badla to Amount = Weight x Rate ('2500/MT', '2.5/KG', 'Fixed 34000')."""
+    ss = st.session_state
+    rt = str(ss.get(f"b_r{i}_rate", "") or "")
+    r, u = split_rate(rt)
+    wt = str(ss.get(f"b_r{i}_weight", "") or "")
+    if not u:
+        u = "FIXED" if wt.strip().lower().startswith("fix") else (re.search(r"(MT|KG)", wt.upper()) or [None, "MT"])[1]
+    a = rate_amount(wt, r, u)
+    if a is not None and u != "FIXED":
+        ss[f"b_r{i}_amount"] = f"{a:.2f}".rstrip("0").rstrip(".")
+
 def _set_row(i, r):
     ss = st.session_state
     for k in _RF:
@@ -1871,7 +1993,7 @@ def _get_rows():
 def _load_bill_state(d):
     ss = st.session_state
     b = dict(bill_defaults(d)); b.update(d.get("bill") or {})
-    for k in ("inv_no", "bill_to", "buyer", "buyer_addr", "buyer_gstin", "amt_recd"):
+    for k in ("inv_no", "bill_to", "buyer", "buyer_addr", "buyer_gstin", "amt_recd", "remarks"):
         ss["b_" + k] = str(b.get(k, "") or "")
     try:
         ss["b_inv_date"] = dt.date.fromisoformat(str(b.get("inv_date")))
@@ -2010,9 +2132,10 @@ def bill_page():
             a, b_, c_ = st.columns([1.2, 1.2, 1])
             a.text_input("Bilty No.", key=f"b_r{i}_lr_no")
             b_.text_input("Bilty Date (YYYY-MM-DD)", key=f"b_r{i}_lr_date")
-            c_.text_input("Weight", key=f"b_r{i}_weight")
+            c_.text_input("Weight", key=f"b_r{i}_weight", on_change=_brow_rate_cb, args=(i,))
             e, f_, g_ = st.columns(3)
-            e.text_input("Rate", key=f"b_r{i}_rate", placeholder="Fixed / 1200")
+            e.text_input("Rate", key=f"b_r{i}_rate", placeholder="2500/MT, 2.5/KG ya Fixed", on_change=_brow_rate_cb, args=(i,),
+                         help="Rate badalte hi Amount = Weight x Rate apne aap")
             f_.text_input("Amount Rs.", key=f"b_r{i}_amount")
             g_.text_input("Halting Rs.", key=f"b_r{i}_halting")
             st.text_area("Description (Ex. ... to ... / Truck No)", key=f"b_r{i}_descr", height=68)
@@ -2022,9 +2145,10 @@ def bill_page():
     a2.button("➖ Aakhri line hatayein", use_container_width=True, on_click=_del_brow_cb, args=(byno,),
               disabled=int(ss.get("b_n", 1)) <= 1)
     st.text_input("AMT. RECD. (jitna paisa mila, khaali bhi chhod sakte hain)", key="b_amt_recd")
+    st.text_input("Remarks (bill par chhapega, na ho to khaali)", key="b_remarks", max_chars=120)
     st.checkbox("✍️ Seal + signature lagayein", key="b_sign")
 
-    b = {k: ss["b_" + k] for k in ("inv_no", "bill_to", "buyer", "buyer_addr", "buyer_gstin", "amt_recd", "sign")}
+    b = {k: ss.get("b_" + k, "") for k in ("inv_no", "bill_to", "buyer", "buyer_addr", "buyer_gstin", "amt_recd", "remarks", "sign")}
     b["inv_no"] = str(b["inv_no"]).strip()
     b["inv_date"] = str(ss["b_inv_date"])
     b["rows"] = _get_rows()
@@ -2650,6 +2774,7 @@ st.caption(cfg("COMPANY_NAME"))
 # Bill wala hissa ON/OFF - sirf Streamlit Secrets se (BILL_ENABLED = true / false). Customer ise nahi badal sakta.
 BILL_ON = str(S.get("BILL_ENABLED", "true")).strip().lower() not in ("false", "0", "no", "off")
 
+
 # ---------- PARTY LIST: naam + GSTIN + address ek baar daalo, LR aur bill mein apne aap aayega ----------
 def party_page():
     st.subheader("📇 Party List")
@@ -2749,6 +2874,7 @@ else:   # Bill page chhodne par Streamlit uske boxes mita deta hai - wapas aane 
 if page == "📇 Party List":
     party_page()
 
+
 if page == "🗂️ Saved Bills" and BILL_ON:
     saved_bills_page()
 
@@ -2806,7 +2932,13 @@ if page == "Naya LR":
         if g and not GSTIN_RE.match(g):
             n2.caption("⚠️ GSTIN sahi nahi lag raha (15 akshar, jaise 22AAACJ7097D1ZQ)")
     c1, c2 = st.columns(2)
-    c1.text_input("From", key="f_frm"); c2.text_input("To", key="f_to")
+    _pl = place_names()
+    for _col, _k, _lab in ((c1, "frm", "From"), (c2, "to", "To")):   # purani jagah list se chunein ya nayi likhein
+        _cur = st.session_state.get("f_" + _k)
+        if not str(_cur or "").strip():
+            st.session_state["f_" + _k] = None
+        _opts = ([_cur] if _cur and str(_cur).strip() and _cur not in _pl else []) + _pl
+        _col.selectbox(f"{_lab} ▼", _opts, key="f_" + _k, accept_new_options=True, placeholder="Jagah chunein ya likhein")
     c1, c2, c3 = st.columns(3)
     c1.text_input("Truck No.", key="f_truck"); c2.text_input("Driver ka naam", key="f_driver_name")
     c3.text_input("Driver Mobile No.", key="f_driver_mobile")
@@ -2819,7 +2951,7 @@ if page == "Naya LR":
         b.text_input("Method of Packing", key=f"f_ipack_{i}", label_visibility=hide, placeholder="Packing")
         c.text_input("Description (said to contain)", key=f"f_idesc_{i}", label_visibility=hide, placeholder="Description")
         if i == 0:   # Actual / Charged weight sirf pehle item ke saath; 2nd, 3rd item mein khaali
-            w1.text_input("Weight Actual", key="f_weight", placeholder="24 MT / 500 KG / Fixed",
+            w1.text_input("Weight Actual", key="f_weight", placeholder="24 MT / 500 KG / Fixed", on_change=_lr_rate_cb,
                           help="Unit saath mein likhein: 24 MT, 500 KG ya Fixed. Sirf number likha to KG maana jaayega.")
             w2.text_input("Weight Charged", value=wtxt({"weight": _wtext, "wunit": _wunit}, "cweight"), disabled=True,
                           help="Apne aap bharta hai: MT, KG ya FIXED")
@@ -2828,7 +2960,14 @@ if page == "Naya LR":
     i2.button("➖ Aakhri item hatayein", use_container_width=True, on_click=del_item, disabled=st.session_state["n_items"] <= 1)
     c1, c2, c3 = st.columns(3)
     c1.selectbox("Freight: To pay / TBB / Paid", ["TBB", "To Pay", "Paid"], key="f_ftype")
-    c2.text_input("Rate Per MT", key="f_rate", placeholder="jaise 2500 / Fixed"); c3.text_input("Freight Rs.", key="f_freight")
+    r1, r2 = c2.columns([1.2, 1])
+    r1.text_input("Rate Rs.", key="f_rate", on_change=_lr_rate_cb, placeholder="jaise 2500",
+                  help="Rate daalte hi Freight apne aap: Weight x Rate. Freight haath se bhi badal sakte hain.")
+    r2.selectbox("Rate kis par", list(RATE_UNITS), key="f_runit", format_func=RATE_UNITS.get, on_change=_lr_rate_cb)
+    c3.text_input("Freight Rs.", key="f_freight")
+    if num(st.session_state.get("f_rate")):
+        st.caption(f"Freight = {st.session_state.get('f_weight') or '?'} x Rs {st.session_state['f_rate']} "
+                   f"{RATE_UNITS.get(st.session_state.get('f_runit'), '').lower()}")
     c1, c2, c3 = st.columns(3)
     c1.text_input("St. Charges", key="f_stch"); c2.text_input("Gen. Charges", key="f_gench"); c3.text_input("Advance", key="f_advance")
     tot = sum(num(st.session_state["f_" + k]) for k in ("freight", "stch", "gench"))
@@ -2844,7 +2983,8 @@ if page == "Naya LR":
         e1.text_input("Policy Date", key="f_ins_date"); e2.text_input("Risk", key="f_ins_risk")
     c1, c2 = st.columns(2)
     c1.radio("Service Tax kaun dega (LR par gol ghera lagega)", GST_PAYERS, key="f_gst_payer", horizontal=True)
-    c2.multiselect("LR ki copies (chaaron default - har copy PDF mein ek page)", COPY_LIST, key="f_copies")
+    with c2:
+        copy_choice("ncopy_new")
 
     if has_sign():
         st.checkbox("✍️ Seal + signature lagayein", value=True, key="f_sign")
@@ -2858,7 +2998,7 @@ if page == "Naya LR":
     d["cweight"] = ""; d["cunit"] = d["wunit"]
     d["ftype"] = st.session_state["f_ftype"]; d["date"] = str(st.session_state["f_date"])
     d["gst_payer"] = st.session_state["f_gst_payer"]; d["insured"] = st.session_state.get("f_insured", "")
-    d["copies"] = list(st.session_state["f_copies"]) or list(ALL_COPIES)
+    d["copies"] = lr_copy_list(); d["runit"] = st.session_state.get("f_runit", "MT")
     d["consignor_gst"] = str(st.session_state["f_cnor_gst"]).strip().upper()
     d["consignee_gst"] = str(st.session_state["f_cnee_gst"]).strip().upper()
     pdf = make_pdf(d)
@@ -2931,6 +3071,7 @@ if page == "Saved LR":
             df = df.drop(columns=["Bill No"])
         st.dataframe(df, use_container_width=True, hide_index=True)
         if shown:
+            copy_choice("ncopy_saved")
             idx = st.selectbox("Edit karne ke liye LR chunein", range(len(shown)), key="lr_pick",
                                format_func=lambda i: f"{shown[i]['lr_no']} | {_dd(shown[i]['date'])} | {shown[i]['consignee']}")
             e1, e2 = st.columns(2)

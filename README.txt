@@ -52,6 +52,20 @@ SAVE + PDF EK HI BUTTON (LR aur Bill dono)
 - LR No / Consignor / Consignee (bill mein Bill No / Party) khaali ho, ya number pehle se ho, to button band rehta hai
   aur laal sandesh mein wajah likhi aati hai.
 
+RATE SE FREIGHT APNE AAP
+- LR form mein "Rate Rs." aur "Rate kis par" (Per MT / Per KG / Fixed). Rate daalte hi Freight = Weight x Rate.
+  Voice mein "rate 1200 per MT" bolein to bhi. LR par rate "1200/MT" chhapta hai. Freight haath se bhi badal sakte hain.
+- Bill line mein Rate (jaise 2500/MT) ya Weight badalne par Amount apne aap.
+
+FROM / TO LIST
+- From aur To dropdown hain: purani LR ki jagah list se chunein ya nayi likh kar Enter.
+
+LR COPIES: 1 YA 4
+- "LR PDF mein kitni copies?" - 1 copy (Consignee) ya 4 copies. Choice yaad rehti hai (Naya LR aur Saved LR dono jagah).
+
+BILL REMARKS
+- Bill page par "Remarks" box - bill par AMT. RECD. ke baayen chhapta hai. Khaali chhodein to kuch nahi chhapta.
+
 A4 PAR FIT
 - LR aur bill dono A4 landscape (aada) mein ek page. Lambe naam/address apne aap chhote akshar mein fit ho jaate hain,
   LR mein 8 item aur bill mein 8 LR tak koi column nahi tootta. Print karte waqt Layout: Landscape, Scale: Fit/100% rakhein.
