@@ -98,14 +98,48 @@ def _from_row(r):
     d["_updated"] = r.get("updated") or r.get("created") or ""
     return d
 
+@st.cache_resource(show_spinner=False)
+def _lr_cache():
+    return {}
+
+def _sb_rows(sb):
+    """Supabase se SAARI rows. Supabase ek baar mein max 1000 row deta hai, isliye tukdon mein laate hain.
+    Pehle chhota sa check (kitni row + aakhri save); kuch badla na ho to pichhli list hi use hoti hai."""
+    import requests
+    url = sb[0] + "/rest/v1/" + SB_TABLE
+    h = dict(sb[1]); h["Prefer"] = "count=exact"
+    r = requests.get(url + "?select=updated&order=updated.desc&limit=1", headers=h, timeout=20)
+    _chk(r)
+    total = int(r.headers["Content-Range"].split("/")[-1])
+    top = r.json()
+    last = str(top[0].get("updated") or "") if top else ""
+    cache, key = _lr_cache(), (url, total, last)
+    if cache.get("key") == key:
+        return cache["rows"]
+    rows, seen, off = [], set(), 0
+    while True:
+        r = requests.get(url + f"?select=lr_no,data,updated&order=updated.desc,lr_no.asc&limit=1000&offset={off}", headers=sb[1], timeout=30)
+        _chk(r)
+        part = r.json()
+        for x in part:
+            if x["lr_no"] not in seen:
+                seen.add(x["lr_no"]); rows.append(x)
+        off += len(part)
+        if not part or off >= total:
+            break
+    try:   # abhi-abhi save hua ho to yaad mat rakho (usi second mein doosra save chhoot sakta hai)
+        old = (dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(last.replace("Z", "+00:00"))).total_seconds() > 5
+    except (ValueError, TypeError):
+        old = False
+    if old:
+        cache.update(key=key, rows=rows)
+    return rows
+
 def lr_all():
     """Saare saved LR, sabse naya pehle."""
     sb = _sb()
     if sb:
-        import requests
-        r = requests.get(sb[0] + "/rest/v1/" + SB_TABLE + "?select=lr_no,data,updated&order=updated.desc&limit=2000", headers=sb[1], timeout=20)
-        _chk(r)
-        return [_from_row({"data": x["data"], "updated": x.get("updated")}) for x in r.json() if not str(x.get("lr_no", "")).startswith("__")]
+        return [_from_row({"data": x["data"], "updated": x.get("updated")}) for x in _sb_rows(sb) if not str(x.get("lr_no", "")).startswith("__")]
     with db() as c:
         c.row_factory = sqlite3.Row
         rows = [dict(x) for x in c.execute("select * from lr order by coalesce(updated, created) desc, id desc")]
