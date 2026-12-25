@@ -744,6 +744,49 @@ def pdf_name(d):
         ds = ""
     return " ".join(x for x in (clean(d.get("consignor"), 50), clean(d.get("lr_no"), 20), ds) if x) + ".pdf"
 
+def _auto_dl(data, fname, mime="application/pdf"):
+    """Save ke baad PDF apne aap download (browser mein)."""
+    import streamlit.components.v1 as components, time as _t
+    b64 = base64.b64encode(data).decode()
+    components.html(f"""<!-- {_t.time()} --><script>
+(function(){{ const s = atob("{b64}"); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+let W = window; try {{ if (window.parent && window.parent.document) W = window.parent; }} catch (e) {{}}
+const l = W.document.createElement("a"); l.href = W.URL.createObjectURL(new W.Blob([a], {{type: "{mime}"}})); l.download = {json.dumps(fname)};
+l.style.display = "none"; W.document.body.appendChild(l); l.click(); setTimeout(() => l.remove(), 2000); }})();
+</script>""", height=0)
+
+def _defer_cb(key):
+    """Button ka kaam agle run mein (taaza details ke saath) - taaki aakhri bhara box bhi save/PDF mein aaye."""
+    st.session_state["_defer"] = key
+
+def _run_defer(key, cb, args=(), dl=None):
+    ss = st.session_state
+    if dl is not None and ss.get("_autodl") == key:
+        ss.pop("_autodl", None)
+        _auto_dl(dl[0], dl[1])
+        st.download_button("⬇️ PDF download na hui ho to yahan dabayein", dl[0], file_name=dl[1], mime="application/pdf",
+                           use_container_width=True, key="again_" + key)
+    if ss.get("_defer") != key:
+        return
+    ss.pop("_defer", None)
+    for m in ("msg2", "bmsg"):
+        ss.pop(m, None)
+    _before = {k: ss[k] for k in list(ss.keys()) if str(k).startswith(("msg", "bmsg"))}
+    g = globals()
+    _ob = g.get("open_bill_cb")
+    if _ob:   # bill page kholna agle run ki shuruaat mein (menu ban chuka hai)
+        g["open_bill_cb"] = lambda no, *a, **k: ss.__setitem__("_open_bill_next", no)
+    try:
+        r = cb(*args)
+    finally:
+        if _ob:
+            g["open_bill_cb"] = _ob
+    ok = r is True or (r is None and any(str(k).startswith(("msg", "bmsg")) and isinstance(v, (tuple, list)) and v and v[0] == "success"
+                                         and _before.get(k) is not v for k, v in ss.items()))
+    if dl is not None and ok:
+        ss["_autodl"] = key
+    st.rerun()
+
 def print_button(pdf_bytes, label="🖨️ Print", key="p", auto=False):
     """Button dabate hi browser ka Print dialog khulta hai (PDF chhupi frame mein load hoti hai).
     Mobile par PDF naye tab mein khulti hai, wahan se Share > Print karein."""
@@ -1167,7 +1210,20 @@ def make_pdf(d):
         for it in items:
             lines = (hsplit(it["descr"], "Helvetica-Bold", fs, (XA - XD - 30) * KX)[:2] if two else [it["descr"]]) or [""]
             T((XP + XM) / 2, y, it["packages"], fs, "Helvetica-Bold", INK, "c", maxw=XM - XP - 10)
-            T((XM + XD) / 2, y, it["packing"], fs, "Helvetica-Bold", INK, "c", maxw=XD - XM - 10)
+            # Method of Packing: bada font, zaroorat ho to 2-3 line mein (chhota nahi)
+            _pk = re.sub(r"(\d)([A-Za-z])", r"\1 \2", re.sub(r"\s+", " ", str(it["packing"] or "")).strip())
+            _grp = [g_.strip(" ,") for g_ in re.split(r"\s*,\s*|\s+(?=\d)", _pk) if g_.strip(" ,")]
+            _mx = 3 if n <= 2 else max(1, min(3, int((h * KY) // (fs * 1.2))))
+            _pf = fs
+            while True:   # thoda chhota font chalega, par 2-3 line mein poora aaye
+                _pls = [ln_ for g_ in _grp for ln_ in (hsplit(g_, "Helvetica-Bold", _pf, (XD - XM - 10) * KX) or [g_])]
+                if len(_pls) <= _mx or _pf <= fs * 0.7:
+                    break
+                _pf -= 0.5
+            if len(_pls) > _mx:
+                _pls = _pls[:_mx - 1] + [" ".join(_pls[_mx - 1:])]
+            for k_, ln in enumerate(_pls):
+                T((XM + XD) / 2, y + k_ * fs * 1.2 / KY, ln, _pf, "Helvetica-Bold", INK, "c", maxw=XD - XM - 10)
             for k_, ln in enumerate(lines):
                 T(XD + 18, y + k_ * fs * 1.25 / KY, ln, fs, "Helvetica-Bold", INK, maxw=XA - XD - 30)
             y += h
@@ -1395,6 +1451,8 @@ def lr_save_problem(d):
     return ""
 
 def edit_lr_cb(d):
+    for _pick_clear_ in ("consignor", "consignee", "frm", "to"):
+        st.session_state["pick_" + _pick_clear_] = None
     ss = st.session_state
     for k in KEYS:
         ss["f_" + k] = str(d.get(k, "") or "")
@@ -1424,7 +1482,47 @@ def edit_lr_cb(d):
     ss["edit_lr"] = d["lr_no"]
     ss["page"] = "Naya LR"
 
+@st.fragment
+def _party_block():
+    """Consignor/Consignee aur From/To: dropdown chunne par sirf ye hissa dobara chalta hai - jaldi select hota hai."""
+    for who, gk, ak in (("consignor", "f_cnor_gst", "f_cnor_addr"), ("consignee", "f_cnee_gst", "f_cnee_addr")):
+        # Dropdown: saved party chunein (type karke dhoondhein) ya naya naam likhein
+        _cur = st.session_state.get("f_" + who)
+        if not str(_cur or "").strip():
+            st.session_state["f_" + who] = None
+        _pn = party_names(); _np = len(_pn)
+        if _cur and str(_cur).strip() and _cur not in _pn:
+            _pn = [_cur] + _pn
+        st.selectbox(f"{who.capitalize()}  ▼ ({_np} saved party)", _pn, key="f_" + who,
+                     accept_new_options=True, placeholder="Party chunein ya naya naam likhein",
+                     on_change=_party_gst_cb, args=(who,),
+                     help="List se saved party chunein - GSTIN aur city apne aap bhar jaayenge. Nayi party ho to naam likh kar Enter dabayein.")
+        n1, n2 = st.columns([2, 1])
+        n1.text_input(f"{who.capitalize()} - city / address (doosri line)", key=ak, placeholder="jaise Raipur")
+        n2.text_input(f"{who.capitalize()} GSTIN", key=gk, on_change=_gst_upper_cb, args=(gk,),
+                      placeholder="ek baar daalne par yaad rahega")
+        if str(st.session_state.get(gk, "")).strip() and st.session_state.get(gk) == st.session_state.get("_auto_" + gk):
+            n2.caption("✅ Saved party se apne aap bhara")
+        g = str(st.session_state.get(gk, "")).strip()
+        if g and not GSTIN_RE.match(g):
+            n2.caption("⚠️ GSTIN sahi nahi lag raha (15 akshar, jaise 22AAACJ7097D1ZQ)")
+    c1, c2 = st.columns(2)
+    _pl = place_names()
+    for _col, _k, _lab in ((c1, "frm", "From"), (c2, "to", "To")):   # purani jagah list se chunein ya nayi likhein
+        _cur = st.session_state.get("f_" + _k)
+        if not str(_cur or "").strip():
+            st.session_state["f_" + _k] = None
+        _opts = ([_cur] if _cur and str(_cur).strip() and _cur not in _pl else []) + _pl
+        _col.selectbox(f"{_lab} ▼", _opts, key="f_" + _k, accept_new_options=True, placeholder="Jagah chunein ya likhein")
+    _okp = all(str(st.session_state.get("f_" + _w) or "").strip() for _w in ("consignor", "consignee"))
+    if not st.session_state.get("_pb_full") and st.session_state.get("_pb_okp") != _okp:
+        st.session_state["_pb_okp"] = _okp
+        st.rerun()   # dono party bhar gaye/khaali hue: poora page taaza (Save button chalu/band)
+    st.session_state["_pb_okp"] = _okp
+
 def reset_form():
+    for _pick_clear_ in ("consignor", "consignee", "frm", "to"):
+        st.session_state["pick_" + _pick_clear_] = None
     st.session_state["edit_lr"] = None
     st.session_state["n_items"] = 1
     for i in range(MAXI):
@@ -2223,8 +2321,8 @@ def bill_page():
         k2.button("💾 Save + 🖨️ Print", use_container_width=True, disabled=True, key="b_pr_off")
         st.error("⚠️ " + problem)
     else:
-        k1.download_button("💾 Save + 🧾 Bill PDF", pdf, file_name=bill_pdf_name(d, b), mime="application/pdf",
-                           use_container_width=True, type="primary", on_click=save_bill, args=(d, b, True))
+        k1.button("💾 Save + 🧾 Bill PDF", use_container_width=True, type="primary", key='dfr2226', on_click=_defer_cb, args=('dfr2226',))
+        _run_defer('dfr2226', save_bill, (d, b, True), dl=(pdf, bill_pdf_name(d, b)))
         k2.button("💾 Save + 🖨️ Print", use_container_width=True, on_click=bill_save_print_cb, args=(d, b))
         if bill_saved_same(d, b):
             ap = ss.pop("autoprint", None)
@@ -2899,6 +2997,8 @@ if not BILL_ON:
     MENU = [m for m in MENU if m not in ("🧾 Bill", "🗂️ Saved Bills")]
 if st.session_state.get("page") not in MENU:
     st.session_state["page"] = "Naya LR"
+if st.session_state.get("_open_bill_next"):
+    open_bill_cb(st.session_state.pop("_open_bill_next"))
 page = st.radio("Menu", MENU, horizontal=True, key="page", label_visibility="collapsed")
 
 if page == "🔐 Password":
@@ -2970,35 +3070,9 @@ if page == "Naya LR":
     if _no and _no in lr_numbers() and _norm_no(st.session_state.get("edit_lr")) != _no:
         st.warning(f"⚠️ LR {st.session_state['f_lr_no'].strip()} pehle se ban chuki hai! Naya LR number daalein, "
                    "ya purani LR badalni ho to 'Saved LR' se Edit karein.")
-    for who, gk, ak in (("consignor", "f_cnor_gst", "f_cnor_addr"), ("consignee", "f_cnee_gst", "f_cnee_addr")):
-        # Dropdown: saved party chunein (type karke dhoondhein) ya naya naam likhein
-        _cur = st.session_state.get("f_" + who)
-        if not str(_cur or "").strip():
-            st.session_state["f_" + who] = None
-        _pn = party_names(); _np = len(_pn)
-        if _cur and str(_cur).strip() and _cur not in _pn:
-            _pn = [_cur] + _pn
-        st.selectbox(f"{who.capitalize()}  ▼ ({_np} saved party)", _pn, key="f_" + who,
-                     accept_new_options=True, placeholder="Party chunein ya naya naam likhein",
-                     on_change=_party_gst_cb, args=(who,),
-                     help="List se saved party chunein - GSTIN aur city apne aap bhar jaayenge. Nayi party ho to naam likh kar Enter dabayein.")
-        n1, n2 = st.columns([2, 1])
-        n1.text_input(f"{who.capitalize()} - city / address (doosri line)", key=ak, placeholder="jaise Raipur")
-        n2.text_input(f"{who.capitalize()} GSTIN", key=gk, on_change=_gst_upper_cb, args=(gk,),
-                      placeholder="ek baar daalne par yaad rahega")
-        if str(st.session_state.get(gk, "")).strip() and st.session_state.get(gk) == st.session_state.get("_auto_" + gk):
-            n2.caption("✅ Saved party se apne aap bhara")
-        g = str(st.session_state.get(gk, "")).strip()
-        if g and not GSTIN_RE.match(g):
-            n2.caption("⚠️ GSTIN sahi nahi lag raha (15 akshar, jaise 22AAACJ7097D1ZQ)")
-    c1, c2 = st.columns(2)
-    _pl = place_names()
-    for _col, _k, _lab in ((c1, "frm", "From"), (c2, "to", "To")):   # purani jagah list se chunein ya nayi likhein
-        _cur = st.session_state.get("f_" + _k)
-        if not str(_cur or "").strip():
-            st.session_state["f_" + _k] = None
-        _opts = ([_cur] if _cur and str(_cur).strip() and _cur not in _pl else []) + _pl
-        _col.selectbox(f"{_lab} ▼", _opts, key="f_" + _k, accept_new_options=True, placeholder="Jagah chunein ya likhein")
+    st.session_state["_pb_full"] = True
+    _party_block()
+    st.session_state["_pb_full"] = False
     c1, c2, c3 = st.columns(3)
     c1.text_input("Truck No.", key="f_truck"); c2.text_input("Driver ka naam", key="f_driver_name")
     c3.text_input("Driver Mobile No.", key="f_driver_mobile")
@@ -3079,12 +3153,13 @@ if page == "Naya LR":
         if send:
             summary = f"{d['lr_no']} | {d['frm']} se {d['to']} | {d['consignor']}"[:200]
             caption = f"LR No: {d['lr_no']}\n{d['frm']} to {d['to']}\nConsignor: {d['consignor']}\nConsignee: {d['consignee']}\nTruck: {d['truck']}\nDriver: {d.get('driver_name', '')} {d.get('driver_mobile', '')}\nGoods: {d['packages']} {d['packing']} {d['descr']}"
-            b1.download_button(lab, pdf, file_name=fname, mime="application/pdf", use_container_width=True, type="primary",
-                               on_click=dl_cb, args=(d, pdf, fname, wa_to, caption, summary))
+            b1.button(lab, use_container_width=True, type="primary", key='dfr3082', on_click=_defer_cb, args=('dfr3082',))
+            _run_defer('dfr3082', dl_cb, (d, pdf, fname, wa_to, caption, summary), dl=(pdf, fname))
         else:
-            b1.download_button(lab, pdf, file_name=fname, mime="application/pdf", use_container_width=True, type="primary",
-                               on_click=dl_cb, args=(d,))
-        b2.button(("💾 Update" if editing else "💾 Save") + " + 🖨️ Print", use_container_width=True, on_click=save_print_cb, args=(d,))
+            b1.button(lab, use_container_width=True, type="primary", key='dfr3085', on_click=_defer_cb, args=('dfr3085',))
+            _run_defer('dfr3085', dl_cb, (d,), dl=(pdf, fname))
+        b2.button(("💾 Update" if editing else "💾 Save") + " + 🖨️ Print", use_container_width=True, key='dfr3087', on_click=_defer_cb, args=('dfr3087',))
+        _run_defer('dfr3087', save_print_cb, (d,))
     try:
         b3.download_button("🔳 QR", qr_png(lr_qr_payload(d)), file_name=f"{d['lr_no']}_QR.png", mime="image/png", use_container_width=True)
     except Exception as e:
@@ -3100,7 +3175,8 @@ if page == "Naya LR":
         kind, txt = st.session_state.pop("msg2")
         getattr(st, kind)(txt)
     if BILL_ON:
-        st.button("🧾 Is LR ka Bill banayein", use_container_width=True, on_click=bill_from_form_cb, args=(d,))
+        st.button("🧾 Is LR ka Bill banayein", use_container_width=True, key='dfr3103', on_click=_defer_cb, args=('dfr3103',))
+        _run_defer('dfr3103', bill_from_form_cb, (d,))
     st.button("➕ Naya LR (form saaf)", use_container_width=True, on_click=reset_form)
 
 if page == "Saved LR":
@@ -3207,3 +3283,5 @@ if page == "Company Details":
             os.remove(SEAL); st.rerun()
     elif os.path.exists(SIGN):
         cc2.image(SIGN, width=140, caption="Current signature")
+
+st.session_state.pop("_defer", None)   # na chala ho to agli baar mat chalao
