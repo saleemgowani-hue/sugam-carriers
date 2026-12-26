@@ -3179,6 +3179,40 @@ if page == "Naya LR":
         _run_defer('dfr3103', bill_from_form_cb, (d,))
     st.button("➕ Naya LR (form saaf)", use_container_width=True, on_click=reset_form)
 
+
+def _lr_table(df):
+    """Saved LR list: line par click karke LR chunein. Chuni hui rows lautata hai."""
+    st.caption("👇 List mein kisi bhi LR ki line par click karein, neeche uske Edit / Bill / Print button aa jayenge.")
+    try:
+        ev = st.dataframe(df, use_container_width=True, hide_index=True, on_select="rerun",
+                          selection_mode="single-row", key="lr_table")
+        return list(ev.selection.rows) if ev is not None else []
+    except TypeError:   # bahut purana Streamlit
+        st.dataframe(df, use_container_width=True, hide_index=True)
+        return []
+
+
+def _lr_pick_ui(shown, sel):
+    """List click ya LR number se ek LR chunein; kuch na chuna ho to None."""
+    j1, _j2 = st.columns([3, 1])
+    jn = j1.text_input("Ya LR number likhein", key="lr_jump", placeholder="LR number").strip().upper()
+    if jn:
+        hit = [i for i, r in enumerate(shown) if str(r.get("lr_no", "")).strip().upper() == jn]
+        if hit:
+            pick = hit[0]
+        else:
+            j1.caption("Ye LR number list mein nahi mila.")
+            return None
+    elif sel and sel[0] < len(shown):
+        pick = sel[0]
+    else:
+        st.info("Upar list mein LR par click karein (ya LR number likhein).")
+        return None
+    r_ = shown[pick]
+    st.markdown(f"**Chuna gaya LR: {r_.get('lr_no', '')}** | {r_.get('date', '')} | {r_.get('consignor', '')} ➜ {r_.get('consignee', '')}")
+    return pick
+
+
 if page == "Saved LR":
     st.caption("Storage: " + storage_mode())
     try:
@@ -3205,33 +3239,31 @@ if page == "Saved LR":
                             "Bill No": (r.get("bill") or {}).get("inv_no", "")} for r in shown])
         if not BILL_ON:
             df = df.drop(columns=["Bill No"])
-        st.dataframe(df, use_container_width=True, hide_index=True)
+        _sel_rows = _lr_table(df)
         if shown:
             copy_choice("ncopy_saved")
             _lr_by = {x["lr_no"]: x for x in shown}
             _lr_opts = list(_lr_by)
-            _fix_pick("lr_pick", _lr_opts)
-            _pk = st.selectbox("Edit karne ke liye LR chunein", _lr_opts, key="lr_pick",
-                               format_func=lambda n: f"{n} | {_dd(_lr_by[n]['date'])} | {_lr_by[n]['consignee']}" if n in _lr_by else str(n))
-            idx = shown.index(_lr_by[_pk])
-            e1, e2 = st.columns(2)
-            e1.button("✏️ Ye LR edit karein / PDF dobara banayein", type="primary", use_container_width=True,
-                      on_click=edit_lr_cb, args=(shown[idx],))
-            if BILL_ON:
-                e2.button("🧾 Bill dekhein" if shown[idx].get("bill") else "🧾 Is LR ka Bill banayein", use_container_width=True,
-                          on_click=open_bill_cb, args=(shown[idx]["lr_no"],))
-            p1, p2 = st.columns(2)
-            with p1:
-                try:
-                    print_button(make_pdf(shown[idx]), f"🖨️ LR {shown[idx]['lr_no']} Print", "slr")
-                except Exception as e:
-                    st.caption(f"LR print nahi bana: {e}")
-            with p2:
-                if BILL_ON and shown[idx].get("bill"):
+            idx = _lr_pick_ui(shown, _sel_rows)
+            if idx is not None:
+                e1, e2 = st.columns(2)
+                e1.button("✏️ Ye LR edit karein / PDF dobara banayein", type="primary", use_container_width=True,
+                          on_click=edit_lr_cb, args=(shown[idx],))
+                if BILL_ON:
+                    e2.button("🧾 Bill dekhein" if shown[idx].get("bill") else "🧾 Is LR ka Bill banayein", use_container_width=True,
+                              on_click=open_bill_cb, args=(shown[idx]["lr_no"],))
+                p1, p2 = st.columns(2)
+                with p1:
                     try:
-                        print_button(make_bill_pdf(shown[idx], shown[idx]["bill"]), f"🖨️ Bill {shown[idx]['bill'].get('inv_no', '')} Print", "sbill")
+                        print_button(make_pdf(shown[idx]), f"🖨️ LR {shown[idx]['lr_no']} Print", "slr")
                     except Exception as e:
-                        st.caption(f"Bill print nahi bana: {e}")
+                        st.caption(f"LR print nahi bana: {e}")
+                with p2:
+                    if BILL_ON and shown[idx].get("bill"):
+                        try:
+                            print_button(make_bill_pdf(shown[idx], shown[idx]["bill"]), f"🖨️ Bill {shown[idx]['bill'].get('inv_no', '')} Print", "sbill")
+                        except Exception as e:
+                            st.caption(f"Bill print nahi bana: {e}")
         else:
             st.warning("Koi LR nahi mila.")
         st.download_button("⬇️ Excel/CSV", df.to_csv(index=False).encode("utf-8-sig"), "lr_list.csv", "text/csv")
