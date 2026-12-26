@@ -2545,6 +2545,38 @@ def register_page():
             pick = st.selectbox("Kaunsi entry?", manual, format_func=lambda r: f"{r['lr_no']} | {fmt_d(r['date'])} | {r['consignor']} → {r['consignee']}", key="rg_del")
             st.button("Hatayein", on_click=_reg_del_cb, args=(pick["idx"],))
 
+def _bill_table(df):
+    """Saved Bills list: line par click karke bill chunein."""
+    st.caption("👇 List mein kisi bhi bill ki line par click karein, neeche uske Edit / PDF / Print button aa jayenge.")
+    try:
+        ev = st.dataframe(df, hide_index=True, use_container_width=True, on_select="rerun",
+                          selection_mode="single-row", key="sb_table")
+        return list(ev.selection.rows) if ev is not None else []
+    except TypeError:
+        st.dataframe(df, hide_index=True, use_container_width=True)
+        return []
+
+
+def _bill_pick_ui(shown, sel):
+    """List click ya Bill number se ek bill chunein; kuch na chuna ho to None."""
+    j1, _j2 = st.columns([3, 1])
+    jn = j1.text_input("Ya Bill number likhein", key="sb_jump", placeholder="Bill number").strip().upper()
+    if jn:
+        hit = [i for i, r in enumerate(shown) if str((r.get("bill") or {}).get("inv_no", "")).strip().upper() == jn]
+        if not hit:
+            j1.caption("Ye Bill number list mein nahi mila.")
+            return None
+        pick = hit[0]
+    elif sel and sel[0] < len(shown):
+        pick = sel[0]
+    else:
+        st.info("Upar list mein bill par click karein (ya Bill number likhein).")
+        return None
+    r_ = shown[pick]; b_ = r_.get("bill") or {}
+    st.markdown(f"**Chuna gaya Bill: {b_.get('inv_no', '')}** | {b_.get('buyer', '')} | LR {r_.get('lr_no', '')}")
+    return pick
+
+
 def saved_bills_page():
     ss = st.session_state
     st.subheader("🗂️ Saved Bills")
@@ -2585,13 +2617,11 @@ def saved_bills_page():
     if not shown:
         st.info("In filters mein koi bill nahi mila."); return
     import pandas as pd
-    st.dataframe(pd.DataFrame(table), hide_index=True, use_container_width=True)
-    _sb_by = {x["lr_no"]: x for x in shown}
-    _sb_opts = list(_sb_by)
-    _fix_pick("sb_pick", _sb_opts)
-    pick = st.selectbox("Bill chunein", _sb_opts, key="sb_pick",
-                        format_func=lambda n: f"{n} | Bill {_sb_by[n]['bill'].get('inv_no')} | {_sb_by[n]['bill'].get('buyer')}" if n in _sb_by else str(n))
-    r = _sb_by[pick]; b = r["bill"]
+    _sel = _bill_table(pd.DataFrame(table))
+    idx = _bill_pick_ui(shown, _sel)
+    if idx is None:
+        return
+    r = shown[idx]; b = r["bill"]
     try:
         pdf = make_bill_pdf(r, b)
     except Exception as e:
