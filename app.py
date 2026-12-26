@@ -1186,9 +1186,10 @@ def make_pdf(d):
                 L(XR, y1, XE, y1, 0.8)
             ym = y1 + chh / 2 + 6
             bold = lab in ("TOTAL", "BALANCE")
-            T(XR + 10, ym, lab, 10 if not bold else 10.5, "Helvetica-Bold" if bold else "Helvetica", LINE, maxw=XRS - XR - 14)
+            big = lab == "TOTAL"   # TOTAL bada aur bold
+            T(XR + 10, ym + (2 if big else 0), lab, 15 if big else (10.5 if bold else 10), "Helvetica-Bold" if bold else "Helvetica", LINE, maxw=XRS - XR - 14)
             rs, ps = _rs_ps(val)
-            T(XPS - 10, ym, rs, 13 if not bold else 13.5, "Helvetica-Bold", INK, "r", maxw=XPS - XRS - 16)
+            T(XPS - 10, ym + (2 if big else 0), rs, 19 if big else (13.5 if bold else 13), "Helvetica-Bold", INK, "r", maxw=XPS - XRS - 16)
             T((XPS + XE) / 2, ym, ps, 11, "Helvetica-Bold", INK, "c")
         # weight
         T((XA + XC) / 2, TH + 120, wtxt(d, "weight"), 13, "Helvetica-Bold", INK, "c", maxw=XC - XA - 8)
@@ -1916,12 +1917,12 @@ def make_bill_pdf(d, b):
         else:
             T((XS[1] + XS[5]) / 2, ym, r, fs, "Helvetica-Bold", INK_, "c", maxw=XS[5] - XS[1] - 30)
     L(XS[0], TOT_T, XS[-1], TOT_T, 1.0)
-    T(60, TOT_T + 40, "TOTAL", 12, "Helvetica-Bold")
+    T(60, TOT_T + 42, "TOTAL", 18, "Helvetica-Bold")
     tot_amt = sum(num(r.get("amount")) for r in rows); tot_h = sum(num(r.get("halting")) for r in rows); grand = tot_amt + tot_h
     if len(rows) > 1:
-        T(XS[5] - 14, TOT_T + 40, inr(tot_amt) if tot_amt else "", 12, "Helvetica-Bold", INK_, "r")
-    T(XS[6] - 14, TOT_T + 40, inr(tot_h) if (tot_h and len(rows) > 1) else "", 12, "Helvetica-Bold", INK_, "r")
-    T(XS[7] - 14, TOT_T + 40, inr(grand) if grand else "", 14, "Helvetica-Bold", INK_, "r")
+        T(XS[5] - 14, TOT_T + 42, inr(tot_amt) if tot_amt else "", 15, "Helvetica-Bold", INK_, "r", maxw=XS[5] - XS[4] - 24)
+    T(XS[6] - 14, TOT_T + 42, inr(tot_h) if (tot_h and len(rows) > 1) else "", 15, "Helvetica-Bold", INK_, "r", maxw=XS[6] - XS[5] - 24)
+    T(XS[7] - 14, TOT_T + 42, inr(grand) if grand else "", 20, "Helvetica-Bold", INK_, "r", maxw=XS[7] - XS[6] - 24)
     # AMT RECD
     T(XS[5] - 14, TOT_B + 44, "AMT. RECD.", 11, "Helvetica-Bold", al="r")
     c.setStrokeColorRGB(*BLUE); c.setLineWidth(1.0)
