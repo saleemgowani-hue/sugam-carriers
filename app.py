@@ -3023,7 +3023,181 @@ def party_page():
             st.error(f"Save nahi hua: {e}")
 
 
-MENU = ["Naya LR", "Saved LR", "🧾 Bill", "🗂️ Saved Bills", "📇 Party List", "📒 LR Register", "📊 Reports", "Company Details", "🔐 Password"]
+# ---------- 💾 Backup / Restore (saara data ek file mein; password kabhi file mein nahi jaata) ----------
+def _bk_skip(k):
+    k = str(k or "")
+    return k == globals().get("PW_ROW", "__APP_PASSWORD__") or "PASSWORD" in k.upper()
+
+def _bk_sb_fetch(sb):
+    import requests
+    out, off = [], 0
+    while True:
+        r = requests.get(sb[0] + "/rest/v1/" + SB_TABLE + f"?select=lr_no,data,updated&order=lr_no.asc&limit=1000&offset={off}", headers=sb[1], timeout=60)
+        _chk(r)
+        part = r.json()
+        out += part; off += len(part)
+        if len(part) < 1000:
+            return out
+
+def backup_make():
+    """Saare LR, bill, party aur settings ek JSON dict mein."""
+    out = {"app": "VoiceLR", "made": dt.datetime.now().isoformat(timespec="seconds"), "version": 1,
+           "rows": [], "settings": {}, "parties": []}
+    sb = _sb()
+    if sb:
+        for x in _bk_sb_fetch(sb):
+            if not _bk_skip(x.get("lr_no")):
+                out["rows"].append({"lr_no": x["lr_no"], "data": x.get("data") or "", "updated": x.get("updated") or ""})
+    else:
+        for d in lr_all():
+            out["rows"].append({"lr_no": d["lr_no"], "data": json.dumps(lr_pack(d), ensure_ascii=False), "updated": d.get("_updated", "")})
+    with db() as c:   # Company Details aur baaki settings
+        try:
+            for k, v in c.execute("select k, v from settings"):
+                if not _bk_skip(k):
+                    out["settings"][k] = v
+        except Exception:
+            pass
+        try:
+            out["parties"] = [r[0] for r in c.execute("select name from parties")]
+        except Exception:
+            pass
+    return out
+
+def backup_excel(bk):
+    """Padhne layak Excel: LR sheet + Bills sheet (sirf dekhne/rakhne ke liye; restore JSON se hota hai)."""
+    import io
+    lrs, bills = [], []
+    for x in bk["rows"]:
+        if str(x["lr_no"]).startswith("__"):
+            continue
+        try:
+            d = json.loads(x["data"])
+        except Exception:
+            continue
+        try:
+            pk, pg, ds = items_summary(d.get("items") or [])
+        except Exception:
+            pk, pg, ds = d.get("packages", ""), d.get("packing", ""), d.get("descr", "")
+        lrs.append({"LR No": d.get("lr_no", ""), "Date": d.get("date", ""), "Consignor": d.get("consignor", ""),
+                    "Consignee": d.get("consignee", ""), "From": d.get("frm", ""), "To": d.get("to", ""),
+                    "Truck": d.get("truck", ""), "Packages": pk, "Packing": pg, "Description": ds,
+                    "Weight": d.get("weight", ""), "Freight": d.get("freight", ""), "Advance": d.get("advance", ""),
+                    "Pay Type": d.get("ftype", ""), "PO No": d.get("po_no", ""), "Bill No": (d.get("bill") or {}).get("inv_no", "")})
+        b = d.get("bill")
+        if b:
+            bills.append({"Bill No": b.get("inv_no", ""), "Bill Date": b.get("inv_date", ""), "Party": b.get("buyer", ""),
+                          "LR No": d.get("lr_no", ""), "Amount": b.get("amount", "") or d.get("freight", ""),
+                          "Tax": b.get("tax", ""), "Remarks": b.get("remarks", "")})
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        pd.DataFrame(lrs or [{"LR No": ""}]).to_excel(w, sheet_name="LR", index=False)
+        pd.DataFrame(bills or [{"Bill No": ""}]).to_excel(w, sheet_name="Bills", index=False)
+    return buf.getvalue(), len(lrs), len(bills)
+
+def backup_restore(bk):
+    """Backup file ka data wapas daalta hai. Jo LR software mein abhi hain aur file mein nahi, wo nahi mitte."""
+    rows = [x for x in bk.get("rows", []) if x.get("lr_no") and not _bk_skip(x.get("lr_no"))]
+    n = 0
+    sb = _sb()
+    if sb:
+        import requests
+        h = dict(sb[1]); h["Prefer"] = "resolution=merge-duplicates"
+        for i in range(0, len(rows), 500):
+            part = [{"lr_no": x["lr_no"], "data": x["data"], "updated": x.get("updated") or "2000-01-01T00:00:00Z"} for x in rows[i:i + 500]]
+            r = requests.post(sb[0] + "/rest/v1/" + SB_TABLE + "?on_conflict=lr_no", headers=h, timeout=60, json=part)
+            _chk(r)
+        n = len([x for x in rows if not str(x["lr_no"]).startswith("__")])
+    else:
+        for x in rows:
+            if str(x["lr_no"]).startswith("__"):
+                kv_set(x["lr_no"], x["data"])
+                continue
+            try:
+                d = json.loads(x["data"])
+            except Exception:
+                continue
+            d.setdefault("lr_no", x["lr_no"])
+            try:
+                d["packages"], d["packing"], d["descr"] = items_summary(d.get("items") or [])
+            except Exception:
+                pass
+            for k in ("consignor", "consignee"):
+                d.setdefault(k, "")
+            lr_save(d); n += 1
+    with db() as c:
+        for k, v in (bk.get("settings") or {}).items():
+            if not _bk_skip(k):
+                c.execute("insert or replace into settings values(?,?)", (k, v))
+        for p in bk.get("parties") or []:
+            try:
+                c.execute("insert or ignore into parties values(?)", (p,))
+            except Exception:
+                pass
+    try:
+        _lr_cache().clear()
+    except Exception:
+        pass
+    st.cache_data.clear()
+    return n
+
+def backup_page():
+    st.subheader("💾 Data Backup / Restore")
+    if "is_super" in globals() and not is_super():
+        st.warning("Backup / Restore sirf Super Admin kar sakta hai.")
+        return
+    try:
+        where = storage_mode()
+    except Exception:
+        where = "Supabase (online)" if _sb() else "Is computer ki file"
+    st.caption(f"Data abhi yahan hai: **{where}**. Hafte mein kam se kam ek baar backup download karke mobile / computer / Google Drive mein rakh lein.")
+    st.markdown("#### 1️⃣ Backup download karein")
+    if st.button("📦 Backup taiyaar karein", type="primary", key="bk_make"):
+        try:
+            with st.spinner("Saara data ikattha ho raha hai..."):
+                bk = backup_make()
+                st.session_state["_bk"] = (json.dumps(bk, ensure_ascii=False).encode("utf-8"), backup_excel(bk), bk["made"])
+        except Exception as e:
+            st.error(f"Backup nahi ban paya: {e}")
+    if st.session_state.get("_bk"):
+        js, (xl, n_lr, n_bill), made = st.session_state["_bk"]
+        stamp = made[:16].replace(":", "-").replace("T", "_")
+        st.success(f"Backup taiyaar ({made[:16].replace('T', ' ')}): **{n_lr} LR**, **{n_bill} Bill**.")
+        a, b_ = st.columns(2)
+        a.download_button("⬇️ Poora Backup (.json) – restore ke liye", js, f"VoiceLR_Backup_{stamp}.json", "application/json",
+                          use_container_width=True, key="bk_dl_json")
+        b_.download_button("⬇️ Excel (LR + Bills) – dekhne ke liye", xl, f"VoiceLR_Data_{stamp}.xlsx",
+                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True, key="bk_dl_xl")
+        st.caption("🔒 Password backup file mein nahi jaata. JSON file sambhal kar rakhein, isme aapka poora data hai.")
+    st.divider()
+    st.markdown("#### 2️⃣ Backup se data wapas laayein (Restore)")
+    st.caption("Pehle liya hua **.json** backup chunein. File ke LR / Bill software mein wapas aa jayenge. Jo LR abhi software mein hain aur file mein nahi, wo nahi mitenge. Same LR number ho to file wala data lag jayega.")
+    up = st.file_uploader("Backup file (.json)", type=["json"], key="bk_up")
+    if up is not None:
+        try:
+            bk = json.loads(up.getvalue().decode("utf-8"))
+            assert isinstance(bk, dict) and isinstance(bk.get("rows"), list)
+        except Exception:
+            st.error("Ye sahi backup file nahi hai. Isi software ka '📦 Backup' wala .json file chunein.")
+            return
+        n = len([x for x in bk["rows"] if not str(x.get("lr_no", "")).startswith("__")])
+        nb = 0
+        for x in bk["rows"]:
+            try:
+                nb += 1 if json.loads(x.get("data") or "{}").get("bill") else 0
+            except Exception:
+                pass
+        st.info(f"File: {str(bk.get('made', ''))[:16].replace('T', ' ')} ka backup – **{n} LR**, **{nb} Bill**.")
+        ok = st.checkbox("Haan, main is backup ka data software mein wapas daalna chahta hoon", key="bk_ok")
+        if st.button("♻️ Restore karein", type="primary", disabled=not ok, key="bk_restore"):
+            try:
+                with st.spinner("Data wapas daala ja raha hai..."):
+                    cnt = backup_restore(bk)
+                st.success(f"✅ {cnt} LR wapas aa gaye. 'Saved LR' / 'Saved Bills' mein dekh lein.")
+            except Exception as e:
+                st.error(f"Restore nahi ho paya: {e}")
+
+MENU = ["Naya LR", "Saved LR", "🧾 Bill", "🗂️ Saved Bills", "📇 Party List", "📒 LR Register", "📊 Reports", "Company Details", "💾 Backup", "🔐 Password"]
 if not BILL_ON:
     MENU = [m for m in MENU if m not in ("🧾 Bill", "🗂️ Saved Bills")]
 if st.session_state.get("page") not in MENU:
@@ -3031,6 +3205,9 @@ if st.session_state.get("page") not in MENU:
 if st.session_state.get("_open_bill_next"):
     open_bill_cb(st.session_state.pop("_open_bill_next"))
 page = st.radio("Menu", MENU, horizontal=True, key="page", label_visibility="collapsed")
+
+if page == "💾 Backup":
+    backup_page()
 
 if page == "🔐 Password":
     st.subheader("Password badlein")
