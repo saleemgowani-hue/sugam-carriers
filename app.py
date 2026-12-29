@@ -2607,8 +2607,13 @@ def saved_bills_page():
     shown = sorted([r for r in rows if keep(r)], key=lambda r: (bdate(r) or dt.date.min, str(r["bill"].get("inv_no"))), reverse=True)
     tot_g = tot_r = 0.0
     table = []
+    try:   # bill par mila + '💰 Payment' mein jama payment
+        _os = {(_pnorm(x["party"]), _norm_no(x["inv_no"])): x["recd"] for x in outstanding(rows)[0]}
+    except Exception:
+        _os = {}
     for r in shown:
-        b = r["bill"]; grand = bill_total(b); rec = num(b.get("amt_recd"))
+        b = r["bill"]; grand = bill_total(b)
+        rec = _os.get((_pnorm(b.get("buyer")), _norm_no(b.get("inv_no"))), num(b.get("amt_recd")))
         tot_g += grand; tot_r += rec
         table.append({"Bill No": b.get("inv_no"), "Date": fmt_d(b.get("inv_date")), "Bilty No": ", ".join(bill_lrs(b)) or r["lr_no"],
                       "M/s (Party)": b.get("buyer"), "Payment By": str(b.get("bill_to") or "").replace("Doosri party", "Third Party"),
@@ -2643,6 +2648,487 @@ def saved_bills_page():
             st.image(pdf_to_png(pdf), use_container_width=True)
         except Exception as e:
             st.caption(f"Preview nahi bana: {e}")
+
+# ---------- PAYMENT / OUTSTANDING: party ka payment, party ledger, bill-wise aur bilty-wise outstanding ----------
+PAY_KEY = "__PAYMENTS__"          # saare payment (online: Supabase special row, laptop: settings) - backup mein bhi jaate hain
+OPEN_KEY = "__OPENING_BAL__"      # party ka opening balance (software shuru karne se pehle ka baaki)
+PAY_MODES = ["Cash", "UPI", "Cheque", "NEFT / RTGS", "Bank Transfer", "Adjustment / TDS", "Other"]
+
+def pay_all():
+    try:
+        v = json.loads(kv_get(PAY_KEY) or "[]")
+        return v if isinstance(v, list) else []
+    except Exception:
+        return []
+
+def pay_save_all(lst):
+    kv_set(PAY_KEY, json.dumps(lst, ensure_ascii=False))
+
+def open_all():
+    try:
+        v = json.loads(kv_get(OPEN_KEY) or "{}")
+        return v if isinstance(v, dict) else {}
+    except Exception:
+        return {}
+
+def _d(x):
+    try:
+        return dt.date.fromisoformat(str(x)[:10])
+    except ValueError:
+        return None
+
+def bills_all(rows=None):
+    """Saare bill: party, date, total, bill par mila (AMT. RECD.), LR lines."""
+    out = []
+    for r in (rows if rows is not None else lr_all()):
+        b = r.get("bill") or {}
+        if not b.get("inv_no"):
+            continue
+        out.append({"inv_no": str(b["inv_no"]), "date": _d(b.get("inv_date")) or _d(r.get("date")) or dt.date.today(),
+                    "party": str(b.get("buyer", "") or "").strip(), "pk": _pnorm(b.get("buyer")), "lr": r["lr_no"],
+                    "lrs": bill_lrs(b) or [r["lr_no"]], "total": round(bill_total(b), 2),
+                    "on_bill": round(num(b.get("amt_recd")), 2), "rows": b.get("rows") or [], "b": b, "r": r})
+    return out
+
+def outstanding(rows=None, upto=None):
+    """Bill-wise hisaab: har bill ka Total, Mila, Baaki. Payment kisi bill ke naam ho to us bill mein, warna party ke
+    sabse purane baaki bill se (FIFO). Return (bills, party_summary)."""
+    upto = upto or dt.date.max
+    bills = [dict(b, recd=0.0) for b in bills_all(rows) if b["date"] <= upto]
+    pays = [p for p in pay_all() if (_d(p.get("date")) or dt.date.min) <= upto]
+    opens = open_all()
+    by_inv = {(_pnorm(b["party"]), _norm_no(b["inv_no"])): b for b in bills}
+    for b in bills:
+        b["recd"] = b["on_bill"]
+    free = {}   # party -> bina bill ka payment
+    for p in sorted(pays, key=lambda p: (str(p.get("date")), str(p.get("id")))):
+        pk = _pnorm(p.get("party")); amt = num(p.get("amount"))
+        tgt = by_inv.get((pk, _norm_no(p.get("bill")))) if p.get("bill") else None
+        if tgt:
+            tgt["recd"] += amt
+        else:
+            free[pk] = free.get(pk, 0.0) + amt
+    summ = {}
+    for pk in {b["pk"] for b in bills} | set(free) | set(opens):
+        mine = sorted([b for b in bills if b["pk"] == pk], key=lambda b: (b["date"], b["inv_no"]))
+        ob = num((opens.get(pk) or {}).get("amount"))
+        left = free.get(pk, 0.0)
+        use = min(left, ob) if ob > 0 else 0.0          # pehle opening baaki chuke
+        ob_bal = ob - use; left -= use
+        for b in mine:                                   # phir purane bill
+            due = round(b["total"] - b["recd"], 2)
+            if due > 0 and left > 0:
+                t = min(due, left); b["recd"] += t; left -= t
+        name = (mine[0]["party"] if mine else (opens.get(pk) or {}).get("name")) or next(
+            (p.get("party") for p in pays if _pnorm(p.get("party")) == pk), pk)
+        billed = sum(b["total"] for b in mine)
+        recd_all = sum(b["on_bill"] for b in mine) + sum(num(p.get("amount")) for p in pays if _pnorm(p.get("party")) == pk)
+        summ[pk] = {"party": name, "opening": ob, "billed": round(billed, 2), "recd": round(recd_all, 2),
+                    "balance": round(ob + billed - recd_all, 2), "advance": round(left, 2), "open_left": round(ob_bal, 2),
+                    "bills": mine}
+    for b in bills:
+        b["recd"] = round(b["recd"], 2); b["bal"] = round(b["total"] - b["recd"], 2)
+        b["status"] = "Paid" if b["bal"] <= 0.5 else ("Part paid" if b["recd"] > 0 else "Unpaid")
+    return bills, summ
+
+def party_ledger(pk, d_from, d_to, rows=None):
+    """Party ka khata: Opening, Bill (Debit), Payment (Credit), chalta Balance."""
+    pays = [p for p in pay_all() if _pnorm(p.get("party")) == pk]
+    bills = [b for b in bills_all(rows) if b["pk"] == pk]
+    ob = num((open_all().get(pk) or {}).get("amount"))
+    ent = []
+    for b in bills:
+        ent.append((b["date"], 0, f"Bill {b['inv_no']}", "LR " + ", ".join(b["lrs"]), b["total"], 0.0))
+        if b["on_bill"]:
+            ent.append((b["date"], 1, f"Bill {b['inv_no']} par mila", "AMT. RECD.", 0.0, b["on_bill"]))
+    for p in pays:
+        dd = _d(p.get("date")) or dt.date.today()
+        det = " ".join(x for x in (str(p.get("mode", "")), str(p.get("ref", "") or "")) if x).strip()
+        if p.get("bill"):
+            det += f" | Bill {p['bill']}"
+        if p.get("remarks"):
+            det += f" | {p['remarks']}"
+        ent.append((dd, 1, "Payment mila", det, 0.0, num(p.get("amount"))))
+    ent.sort(key=lambda e: (e[0], e[1]))
+    bal = ob + sum(e[4] - e[5] for e in ent if e[0] < d_from)
+    lines = [{"Date": d_from, "Particulars": "Opening Balance", "Detail": "", "Debit (Bill)": 0.0, "Credit (Mila)": 0.0, "Balance": round(bal, 2)}]
+    tdr = tcr = 0.0
+    for e in ent:
+        if d_from <= e[0] <= d_to:
+            bal += e[4] - e[5]; tdr += e[4]; tcr += e[5]
+            lines.append({"Date": e[0], "Particulars": e[2], "Detail": e[3], "Debit (Bill)": e[4], "Credit (Mila)": e[5], "Balance": round(bal, 2)})
+    return lines, round(tdr, 2), round(tcr, 2), round(bal, 2)
+
+def bilty_outstanding(rows=None):
+    """Bilty (LR) wise: har bill line ka hissa (bill ke mile paise line ke hisaab se baant kar). Bina bill ki LR alag."""
+    rows = rows if rows is not None else lr_all()
+    bills, _ = outstanding(rows)
+    out, billed = [], set()
+    for b in bills:
+        lines = [x for x in b["rows"] if brow_total(x)] or [{"lr_no": b["lr"], "amount": b["total"]}]
+        tot = sum(brow_total(x) for x in lines) or 1
+        for x in lines:
+            amt = brow_total(x); share = round(b["recd"] * amt / tot, 2)
+            billed.add(_norm_no(x.get("lr_no")))
+            out.append({"LR No": x.get("lr_no", ""), "LR Date": fmt_d(x.get("lr_date")), "Party (Bill)": b["party"], "Bill No": b["inv_no"],
+                        "Bill Date": b["date"].strftime("%d-%m-%Y"), "Amount": amt, "Mila": share, "Baaki": round(amt - share, 2),
+                        "Status": b["status"], "Din": (dt.date.today() - b["date"]).days})
+    nob = []
+    for r in rows:
+        if _norm_no(r["lr_no"]) in billed:
+            continue
+        amt = lr_total(r); adv = num(r.get("advance"))
+        nob.append({"LR No": r["lr_no"], "LR Date": fmt_d(r.get("date")), "Consignor": r.get("consignor", ""), "Consignee": r.get("consignee", ""),
+                    "Freight Type": r.get("ftype", ""), "Total": amt, "Advance": adv, "Baaki": round(amt - adv, 2)})
+    return out, nob
+
+def _xl(sheets):
+    """{naam: DataFrame} -> Excel bytes (Rs ke column number format mein)."""
+    import pandas as pd, io
+    from openpyxl.styles import Font
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        for name, df in sheets.items():
+            df.to_excel(w, sheet_name=name[:31], index=False)
+            ws = w.sheets[name[:31]]
+            for c in ws[1]:
+                c.font = Font(bold=True)
+            for col in ws.columns:
+                width = max(len(str(c.value or "")) for c in col)
+                ws.column_dimensions[col[0].column_letter].width = min(max(10, width + 2), 45)
+                if any(isinstance(c.value, (int, float)) for c in col[1:]):
+                    for c in col[1:]:
+                        c.number_format = '#,##0.00'
+    return buf.getvalue()
+
+def ledger_pdf(party, d_from, d_to, lines, tdr, tcr, bal, bills=None):
+    """Party ka khata PDF (A4 khada) - party ko bhejne ke liye."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.utils import ImageReader
+    W_, H_ = A4
+    buf = io.BytesIO(); c = canvas.Canvas(buf, pagesize=A4); c.setTitle(f"Ledger {party}")
+    NAV = (0.05, 0.16, 0.42); ORG = (0.86, 0.33, 0.07)
+    def head():
+        y = H_ - 40
+        if os.path.exists(LOGO):
+            c.drawImage(ImageReader(LOGO), 36, y - 46, 52, 52, preserveAspectRatio=True, mask="auto")
+        c.setFillColorRGB(*ORG); c.setFont("Helvetica-Bold", 20); c.drawCentredString(W_ / 2, y - 6, cfg("COMPANY_NAME").upper())
+        c.setFillColorRGB(*NAV); c.setFont("Helvetica", 9)
+        c.drawCentredString(W_ / 2, y - 20, cfg("COMPANY_ADDRESS")[:110])
+        mob = ", ".join(m.strip() for m in cfg("MOBILES").split(",") if m.strip())
+        c.drawCentredString(W_ / 2, y - 32, "  ".join(x for x in ((f"Mob. {mob}" if mob else ""), (f"Email: {cfg('EMAIL')}" if cfg("EMAIL") else "")) if x))
+        c.setFont("Helvetica-Bold", 12); c.drawCentredString(W_ / 2, y - 54, "PARTY LEDGER / KHATA")
+        c.setFont("Helvetica-Bold", 10); hdraw(c, 36, y - 72, f"M/s {party}", "Helvetica-Bold", 10.5, NAV, "l")
+        c.setFont("Helvetica", 9)
+        c.drawRightString(W_ - 36, y - 72, f"Period: {d_from.strftime('%d-%m-%Y')} to {d_to.strftime('%d-%m-%Y')}")
+        return y - 84
+    cols = [(36, "Date", 58, "l"), (94, "Particulars", 112, "l"), (206, "Detail", 150, "l"), (356, "Debit (Bill)", 70, "r"),
+            (426, "Credit (Mila)", 70, "r"), (496, "Balance", 63, "r")]
+    def th(y):
+        c.setFillColorRGB(0.92, 0.94, 0.98); c.rect(36, y - 15, W_ - 72, 17, stroke=0, fill=1)
+        c.setFillColorRGB(*NAV); c.setFont("Helvetica-Bold", 8.5)
+        for x, t, w, al in cols:
+            (c.drawRightString(x + w - 3, y - 10, t) if al == "r" else c.drawString(x + 3, y - 10, t))
+        return y - 17
+    y = th(head())
+    c.setFont("Helvetica", 8.3)
+    def fit(t, w, f="Helvetica", sz=8.3):
+        t = str(t)
+        while t and hwidth(t, f, sz) > w - 6:
+            t = t[:-1]
+        return t
+    for ln in lines:
+        if y < 70:
+            c.showPage(); y = th(head()); c.setFont("Helvetica", 8.3)
+        dd = ln["Date"].strftime("%d-%m-%Y") if hasattr(ln["Date"], "strftime") else str(ln["Date"])
+        bv = ln["Balance"]
+        vals = [dd, ln["Particulars"], ln["Detail"], inr(ln["Debit (Bill)"]) if ln["Debit (Bill)"] else "",
+                inr(ln["Credit (Mila)"]) if ln["Credit (Mila)"] else "", inr(abs(bv)) + (" Dr" if bv >= 0 else " Cr")]
+        c.setFillColorRGB(0.1, 0.1, 0.1)
+        for (x, _, w, al), v in zip(cols, vals):
+            v = fit(v, w)
+            if has_hindi(v):
+                hdraw(c, x + 3, y - 10, v, "Helvetica", 8.3, (0.1, 0.1, 0.1), "l")
+            elif al == "r":
+                c.drawRightString(x + w - 3, y - 10, v)
+            else:
+                c.drawString(x + 3, y - 10, v)
+        c.setStrokeColorRGB(0.85, 0.85, 0.88); c.setLineWidth(0.4); c.line(36, y - 14, W_ - 36, y - 14)
+        y -= 15
+    y -= 6
+    c.setFillColorRGB(1, 0.95, 0.88); c.rect(36, y - 18, W_ - 72, 20, stroke=0, fill=1)
+    c.setFillColorRGB(*NAV); c.setFont("Helvetica-Bold", 9.5)
+    c.drawString(39, y - 11, "TOTAL")
+    c.drawRightString(426 - 3, y - 11, inr(tdr)); c.drawRightString(496 - 3, y - 11, inr(tcr))
+    c.drawRightString(559 - 3, y - 11, inr(abs(bal)) + (" Dr" if bal >= 0 else " Cr"))
+    y -= 34
+    c.setFont("Helvetica-Bold", 11.5); c.setFillColorRGB(*ORG)
+    c.drawString(36, y, (f"Baaki (Outstanding): Rs {inr(bal)}" if bal >= 0 else f"Advance (party ka jama): Rs {inr(-bal)}"))
+    if bal > 0:
+        c.setFont("Helvetica", 9); c.setFillColorRGB(*NAV); c.drawString(36, y - 14, amount_words(bal))
+    if bills:
+        unpaid = [b for b in bills if b["bal"] > 0.5]
+        if unpaid:
+            y -= 36
+            c.setFont("Helvetica-Bold", 10); c.setFillColorRGB(*NAV); c.drawString(36, y, "Baaki bill:")
+            c.setFont("Helvetica", 8.5); y -= 14
+            for b in unpaid[:25]:
+                if y < 60:
+                    break
+                c.drawString(44, y, f"Bill {b['inv_no']}  dt {b['date'].strftime('%d-%m-%Y')}  LR {', '.join(b['lrs'])[:40]}")
+                c.drawRightString(W_ - 36, y, f"Total {inr(b['total'])}   Mila {inr(b['recd'])}   Baaki {inr(b['bal'])}")
+                y -= 12
+    c.setFont("Helvetica-Bold", 9.5); c.setFillColorRGB(*ORG)
+    c.drawRightString(W_ - 36, 46, "For, " + cfg("COMPANY_NAME").upper())
+    c.setFont("Helvetica", 7.5); c.setFillColorRGB(0.4, 0.4, 0.45)
+    c.drawString(36, 30, f"Bana: {dt.datetime.now().strftime('%d-%m-%Y %H:%M')}  |  SSG Softech Solution - Voice to LR")
+    c.showPage(); c.save()
+    return buf.getvalue()
+
+def _pay_parties(rows):
+    names = {}
+    for b in bills_all(rows):
+        names.setdefault(b["pk"], b["party"])
+    for p in pay_all():
+        names.setdefault(_pnorm(p.get("party")), str(p.get("party", "")).strip())
+    for k, v in open_all().items():
+        names.setdefault(k, v.get("name") or k)
+    for n in party_names():
+        names.setdefault(_pnorm(n), n)
+    return sorted({v for v in names.values() if v}, key=str.upper)
+
+def _pay_add_cb():
+    ss = st.session_state
+    party = str(ss.get("pay_party") or "").strip(); amt = num(ss.get("pay_amt"))
+    if not party or amt <= 0:
+        ss["pay_msg"] = ("error", "Party ka naam aur amount (0 se zyada) daalein."); return
+    bill = ss.get("pay_bill") or ""
+    bill = "" if bill.startswith("(") else bill.split(" | ")[0].replace("Bill ", "").strip()
+    rec = {"id": dt.datetime.now().strftime("%Y%m%d%H%M%S%f"), "date": str(ss.get("pay_date") or dt.date.today()),
+           "party": party, "amount": round(amt, 2), "mode": ss.get("pay_mode", "Cash"), "ref": str(ss.get("pay_ref", "") or "").strip(),
+           "bill": bill, "remarks": str(ss.get("pay_rem", "") or "").strip()}
+    try:
+        lst = pay_all(); lst.append(rec); pay_save_all(lst)
+        ss["pay_msg"] = ("success", f"✅ Rs {inr(amt)} ka payment ({party}) save ho gaya.")
+        ss["pay_amt"] = ""; ss["pay_ref"] = ""; ss["pay_rem"] = ""
+    except Exception as e:
+        ss["pay_msg"] = ("error", f"Payment save nahi hua: {e}")
+
+def _pay_del_cb(pid):
+    try:
+        pay_save_all([p for p in pay_all() if str(p.get("id")) != str(pid)])
+        st.session_state["pay_msg"] = ("success", "Payment hata diya gaya.")
+    except Exception as e:
+        st.session_state["pay_msg"] = ("error", f"Nahi hata: {e}")
+
+def payment_page():
+    import pandas as pd
+    ss = st.session_state
+    st.subheader("💰 Payment & Outstanding")
+    try:
+        rows = lr_all()
+    except Exception as e:
+        st.error(f"Data nahi mila: {e}"); return
+    bills, summ = outstanding(rows)
+    tot_bal = sum(v["balance"] for v in summ.values() if v["balance"] > 0)
+    tot_adv = sum(-v["balance"] for v in summ.values() if v["balance"] < 0)
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Kul baaki (Outstanding)", f"Rs {inr(tot_bal)}")
+    m2.metric("Baaki wali party", sum(1 for v in summ.values() if v["balance"] > 0.5))
+    m3.metric("Party ka advance", f"Rs {inr(tot_adv)}")
+    tabs = st.tabs(["➕ Payment entry", "📊 Party-wise Outstanding", "📒 Party Ledger", "🧾 Bill / 🚚 Bilty-wise", "💳 Payment Report", "⚙️ Opening Balance"])
+
+    # ---- 1. Payment entry
+    with tabs[0]:
+        parties = _pay_parties(rows)
+        cur = ss.get("pay_party")
+        opts = ([cur] if cur and cur not in parties else []) + parties
+        st.selectbox("Party (kisse payment mila) ▼", opts, key="pay_party", accept_new_options=True, index=None,
+                     placeholder="Party chunein ya naam likhein")
+        pk = _pnorm(ss.get("pay_party"))
+        if pk and pk in summ:
+            s_ = summ[pk]
+            st.info(f"**{s_['party']}** - Bill: Rs {inr(s_['billed'])} | Mila: Rs {inr(s_['recd'])} | "
+                    + (f"**Baaki: Rs {inr(s_['balance'])}**" if s_["balance"] >= 0 else f"**Advance: Rs {inr(-s_['balance'])}**"))
+        unpaid = [b for b in bills if b["pk"] == pk and b["bal"] > 0.5] if pk else []
+        bopts = ["(Kisi ek bill ka nahi - sabse purane baaki bill mein apne aap)"] + [
+            f"Bill {b['inv_no']} | {b['date'].strftime('%d-%m-%Y')} | Baaki Rs {inr(b['bal'])}" for b in unpaid]
+        c1, c2, c3 = st.columns(3)
+        ss.setdefault("pay_date", dt.date.today())
+        c1.date_input("Payment date", key="pay_date", format="DD-MM-YYYY")
+        c2.text_input("Amount Rs.", key="pay_amt", placeholder="jaise 25000")
+        c3.selectbox("Mode", PAY_MODES, key="pay_mode")
+        st.selectbox("Kis bill ka payment?", bopts, key="pay_bill")
+        c4, c5 = st.columns(2)
+        c4.text_input("Cheque / UTR / Ref No.", key="pay_ref")
+        c5.text_input("Remarks", key="pay_rem")
+        st.button("💾 Payment save karein", type="primary", use_container_width=True, on_click=_pay_add_cb)
+        if "pay_msg" in ss:
+            k_, t_ = ss.pop("pay_msg"); getattr(st, k_)(t_)
+        pays = sorted(pay_all(), key=lambda p: (str(p.get("date")), str(p.get("id"))), reverse=True)
+        if pays:
+            st.markdown("**Haal ke payment**")
+            st.dataframe(pd.DataFrame([{"Date": fmt_d(p.get("date")), "Party": p.get("party"), "Amount": inr(num(p.get("amount"))),
+                                        "Mode": p.get("mode"), "Ref": p.get("ref", ""), "Bill": p.get("bill", ""), "Remarks": p.get("remarks", "")}
+                                       for p in pays[:50]]), hide_index=True, use_container_width=True)
+            with st.expander("🗑️ Galat payment hatayein"):
+                lab = {str(p["id"]): f"{fmt_d(p.get('date'))} | {p.get('party')} | Rs {inr(num(p.get('amount')))} | {p.get('mode')}" for p in pays}
+                pid = st.selectbox("Kaunsa payment?", list(lab), format_func=lambda i: lab.get(i, i), key="pay_delpick")
+                ok = st.checkbox("Haan, ye payment hatana hai", key="pay_delok")
+                st.button("🗑️ Hatayein", disabled=not ok, on_click=_pay_del_cb, args=(pid,), key="pay_delbtn")
+
+    # ---- 2. Party-wise outstanding (ageing)
+    with tabs[1]:
+        today = dt.date.today()
+        data = []
+        for v in summ.values():
+            if abs(v["balance"]) < 0.5 and not st.session_state.get("os_all"):
+                continue
+            age = {"0-30 din": 0.0, "31-60 din": 0.0, "61-90 din": 0.0, "90+ din": 0.0}
+            for b in v["bills"]:
+                if b["bal"] > 0.5:
+                    dd = (today - b["date"]).days
+                    age["0-30 din" if dd <= 30 else "31-60 din" if dd <= 60 else "61-90 din" if dd <= 90 else "90+ din"] += b["bal"]
+            data.append({"Party": v["party"], "Opening": v["opening"], "Bill": v["billed"], "Mila": v["recd"], "Baaki": v["balance"],
+                         **age, "Baaki bill": sum(1 for b in v["bills"] if b["bal"] > 0.5)})
+        st.checkbox("Jinka hisaab barabar hai (baaki 0) unhe bhi dikhayein", key="os_all")
+        q = st.text_input("🔍 Party dhoondhein", key="os_q").strip().upper()
+        data = [x for x in data if not q or q in str(x["Party"]).upper()]
+        data.sort(key=lambda x: -x["Baaki"])
+        if data:
+            df = pd.DataFrame(data)
+            st.dataframe(df.style.format({c: "{:,.2f}" for c in df.columns if c not in ("Party", "Baaki bill")}),
+                         hide_index=True, use_container_width=True)
+            st.write(f"**{len(data)} party | Kul baaki: Rs {inr(sum(x['Baaki'] for x in data if x['Baaki'] > 0))}**")
+            st.download_button("📥 Excel download", _xl({"Party Outstanding": df}), f"Party_Outstanding_{today}.xlsx",
+                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="os_xl")
+        else:
+            st.success("Kisi party ka baaki nahi hai. 👍")
+
+    # ---- 3. Party ledger
+    with tabs[2]:
+        parties = _pay_parties(rows)
+        if not parties:
+            st.info("Abhi koi bill / payment nahi hai.")
+        else:
+            lp = st.selectbox("Party ▼", parties, key="lg_party", index=None, placeholder="Party chunein")
+            ds_ = [b["date"] for b in bills] + [d for d in (_d(p.get("date")) for p in pay_all()) if d]
+            l1, l2 = st.columns(2)
+            f_ = l1.date_input("Kab se", value=min(ds_) if ds_ else dt.date.today().replace(day=1), format="DD-MM-YYYY", key="lg_from")
+            t_ = l2.date_input("Kab tak", value=dt.date.today(), format="DD-MM-YYYY", key="lg_to")
+            if lp:
+                pk = _pnorm(lp)
+                lines, tdr, tcr, bal = party_ledger(pk, f_, t_, rows)
+                df = pd.DataFrame(lines)
+                show = df.copy(); show["Date"] = show["Date"].apply(lambda x: x.strftime("%d-%m-%Y"))
+                show["Balance"] = df["Balance"].apply(lambda v: f"{inr(abs(v))} {'Dr' if v >= 0 else 'Cr'}")
+                for c_ in ("Debit (Bill)", "Credit (Mila)"):
+                    show[c_] = df[c_].apply(lambda v: inr(v) if v else "")
+                st.dataframe(show, hide_index=True, use_container_width=True)
+                st.write(f"**Bill: Rs {inr(tdr)} | Mila: Rs {inr(tcr)} | "
+                         + (f"Baaki: Rs {inr(bal)}**" if bal >= 0 else f"Advance: Rs {inr(-bal)}**"))
+                pbills = [b for b in bills if b["pk"] == pk]
+                pdf = ledger_pdf(lp, f_, t_, lines, tdr, tcr, bal, pbills)
+                safe = re.sub(r"[^A-Za-z0-9]+", "_", lp)[:40]
+                g1, g2 = st.columns(2)
+                g1.download_button("📄 Ledger PDF (party ko bhejne ke liye)", pdf, f"Ledger_{safe}_{t_}.pdf", "application/pdf",
+                                   use_container_width=True, type="primary", key="lg_pdf")
+                xdf = df.copy(); xdf["Date"] = xdf["Date"].apply(lambda x: x.strftime("%d-%m-%Y"))
+                g2.download_button("📥 Ledger Excel", _xl({"Ledger": xdf}), f"Ledger_{safe}_{t_}.xlsx",
+                                   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True, key="lg_xl")
+                print_button(pdf, "🖨️ Ledger Print", "plg")
+
+    # ---- 4. Bill-wise and bilty-wise outstanding
+    with tabs[3]:
+        only = st.checkbox("Sirf baaki wale dikhayein", value=True, key="bw_only")
+        q = st.text_input("🔍 Party / Bill No / LR No", key="bw_q").strip().upper()
+        st.markdown("**🧾 Bill-wise**")
+        bw = [{"Bill No": b["inv_no"], "Date": b["date"].strftime("%d-%m-%Y"), "Party": b["party"], "LR": ", ".join(b["lrs"]),
+               "Total": b["total"], "Mila": b["recd"], "Baaki": b["bal"], "Status": b["status"], "Din": (dt.date.today() - b["date"]).days}
+              for b in sorted(bills, key=lambda b: (b["date"], b["inv_no"]))
+              if (not only or b["bal"] > 0.5) and (not q or q in f"{b['party']} {b['inv_no']} {' '.join(b['lrs'])}".upper())]
+        lw, nob = bilty_outstanding(rows)
+        lw = [x for x in lw if (not only or x["Baaki"] > 0.5) and (not q or q in f"{x['Party (Bill)']} {x['Bill No']} {x['LR No']}".upper())]
+        nob = [x for x in nob if not q or q in f"{x['Consignor']} {x['Consignee']} {x['LR No']}".upper()]
+        sheets = {}
+        if bw:
+            df = pd.DataFrame(bw); sheets["Bill-wise"] = df
+            st.dataframe(df.style.format({c: "{:,.2f}" for c in ("Total", "Mila", "Baaki")}), hide_index=True, use_container_width=True)
+            st.caption(f"{len(bw)} bill | Baaki: Rs {inr(sum(x['Baaki'] for x in bw))}")
+        else:
+            st.caption("Koi bill nahi.")
+        st.markdown("**🚚 Bilty (LR)-wise** - bill ka mila paisa uski LR lines mein baant kar")
+        if lw:
+            df = pd.DataFrame(lw); sheets["Bilty-wise"] = df
+            st.dataframe(df.style.format({c: "{:,.2f}" for c in ("Amount", "Mila", "Baaki")}), hide_index=True, use_container_width=True)
+            st.caption(f"{len(lw)} LR | Baaki: Rs {inr(sum(x['Baaki'] for x in lw))}")
+        else:
+            st.caption("Koi LR nahi.")
+        with st.expander(f"📌 Jin LR ka bill abhi nahi bana ({len(nob)})"):
+            if nob:
+                df = pd.DataFrame(nob); sheets["Bina bill LR"] = df
+                st.dataframe(df.style.format({c: "{:,.2f}" for c in ("Total", "Advance", "Baaki")}), hide_index=True, use_container_width=True)
+                st.caption(f"Total baaki (advance ke baad): Rs {inr(sum(x['Baaki'] for x in nob))}")
+            else:
+                st.caption("Sab LR ke bill ban chuke hain.")
+        if sheets:
+            st.download_button("📥 Excel download (Bill-wise + Bilty-wise)", _xl(sheets), f"Outstanding_{dt.date.today()}.xlsx",
+                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="bw_xl")
+
+    # ---- 5. Payment report
+    with tabs[4]:
+        pays = pay_all()
+        onbill = [{"date": str(b["date"]), "party": b["party"], "amount": b["on_bill"], "mode": "Bill par (AMT. RECD.)", "ref": "",
+                   "bill": b["inv_no"], "remarks": ""} for b in bills if b["on_bill"]]
+        r1, r2 = st.columns(2)
+        f_ = r1.date_input("Kab se", value=dt.date.today().replace(day=1), format="DD-MM-YYYY", key="pr_from")
+        t_ = r2.date_input("Kab tak", value=dt.date.today(), format="DD-MM-YYYY", key="pr_to")
+        r3, r4, r5 = st.columns([2, 2, 1])
+        pp = r3.selectbox("Party", ["Sab party"] + _pay_parties(rows), key="pr_party")
+        mm = r4.multiselect("Mode", PAY_MODES + ["Bill par (AMT. RECD.)"], key="pr_mode", placeholder="Sab mode")
+        inc = r5.checkbox("Bill par mila bhi", value=True, key="pr_onbill")
+        allp = pays + (onbill if inc else [])
+        sel = [p for p in allp if (_d(p.get("date")) and f_ <= _d(p.get("date")) <= t_)
+               and (pp == "Sab party" or _pnorm(p.get("party")) == _pnorm(pp)) and (not mm or p.get("mode") in mm)]
+        sel.sort(key=lambda p: (str(p.get("date")), str(p.get("party"))))
+        if sel:
+            det = pd.DataFrame([{"Date": fmt_d(p.get("date")), "Party": p.get("party"), "Amount": num(p.get("amount")), "Mode": p.get("mode"),
+                                 "Ref": p.get("ref", ""), "Bill": p.get("bill", ""), "Remarks": p.get("remarks", "")} for p in sel])
+            byp = det.groupby("Party", as_index=False)["Amount"].sum().sort_values("Amount", ascending=False)
+            bym = det.groupby("Mode", as_index=False)["Amount"].sum()
+            st.metric("Kul payment mila", f"Rs {inr(det['Amount'].sum())}", f"{len(det)} entry")
+            a_, b_ = st.columns([3, 2])
+            a_.markdown("**Party-wise**"); a_.dataframe(byp.style.format({"Amount": "{:,.2f}"}), hide_index=True, use_container_width=True)
+            b_.markdown("**Mode-wise**"); b_.dataframe(bym.style.format({"Amount": "{:,.2f}"}), hide_index=True, use_container_width=True)
+            st.markdown("**Saare payment**")
+            st.dataframe(det.style.format({"Amount": "{:,.2f}"}), hide_index=True, use_container_width=True)
+            st.download_button("📥 Payment Report Excel", _xl({"Payments": det, "Party-wise": byp, "Mode-wise": bym}),
+                               f"Payment_Report_{f_}_to_{t_}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="pr_xl")
+        else:
+            st.info("Is samay mein koi payment nahi.")
+
+    # ---- 6. Opening balance
+    with tabs[5]:
+        st.caption("Software shuru karne se pehle jis party ka purana baaki tha, wo yahan ek baar daalein. Party ledger mein Opening ki tarah aayega, "
+                   "aur bina bill wala payment pehle isi mein judega.")
+        ob = open_all()
+        df = pd.DataFrame([{"Party": v.get("name") or k, "Opening Baaki Rs": num(v.get("amount"))} for k, v in sorted(ob.items())],
+                          columns=["Party", "Opening Baaki Rs"])
+        ed = st.data_editor(df, num_rows="dynamic", hide_index=True, use_container_width=True, key="ob_ed",
+                            column_config={"Opening Baaki Rs": st.column_config.NumberColumn(format="%.2f")})
+        if st.button("💾 Opening balance save karein", key="ob_save"):
+            new = {}
+            for _, r in ed.iterrows():
+                nm = str(r.get("Party") or "").strip()
+                if nm and nm.lower() != "nan":
+                    v = r.get("Opening Baaki Rs")
+                    v = 0.0 if v is None or (isinstance(v, float) and v != v) else num(v)
+                    new[_pnorm(nm)] = {"name": nm, "amount": round(v, 2)}
+            try:
+                kv_set(OPEN_KEY, json.dumps(new, ensure_ascii=False)); st.success(f"{len(new)} party ka opening save ho gaya.")
+            except Exception as e:
+                st.error(f"Save nahi hua: {e}")
+
 
 # ---------- REPORTS: din-wise / mahine-wise LR report (screen + Excel) ----------
 def _lr_date(r):
@@ -3124,6 +3610,15 @@ def backup_excel(bk):
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
         pd.DataFrame(lrs or [{"LR No": ""}]).to_excel(w, sheet_name="LR", index=False)
         pd.DataFrame(bills or [{"Bill No": ""}]).to_excel(w, sheet_name="Bills", index=False)
+        try:   # payment bhi (Supabase row ya laptop settings)
+            raw = next((r_["data"] for r_ in bk["rows"] if r_.get("lr_no") == "__PAYMENTS__"), None) or (bk.get("settings") or {}).get("__PAYMENTS__")
+            pays = json.loads(raw or "[]")
+            if pays:
+                pd.DataFrame([{"Date": p_.get("date"), "Party": p_.get("party"), "Amount": p_.get("amount"), "Mode": p_.get("mode"),
+                               "Ref": p_.get("ref", ""), "Bill": p_.get("bill", ""), "Remarks": p_.get("remarks", "")} for p_ in pays]
+                             ).to_excel(w, sheet_name="Payments", index=False)
+        except Exception:
+            pass
     return buf.getvalue(), len(lrs), len(bills)
 
 def backup_restore(bk):
@@ -3228,9 +3723,9 @@ def backup_page():
             except Exception as e:
                 st.error(f"Restore nahi ho paya: {e}")
 
-MENU = ["Naya LR", "Saved LR", "🧾 Bill", "🗂️ Saved Bills", "📇 Party List", "📒 LR Register", "📊 Reports", "Company Details", "💾 Backup", "🔐 Password"]
+MENU = ["Naya LR", "Saved LR", "🧾 Bill", "🗂️ Saved Bills", "💰 Payment & Outstanding", "📇 Party List", "📒 LR Register", "📊 Reports", "Company Details", "💾 Backup", "🔐 Password"]
 if not BILL_ON:
-    MENU = [m for m in MENU if m not in ("🧾 Bill", "🗂️ Saved Bills")]
+    MENU = [m for m in MENU if m not in ("🧾 Bill", "🗂️ Saved Bills", "💰 Payment & Outstanding")]
 if st.session_state.get("page") not in MENU:
     st.session_state["page"] = "Naya LR"
 if st.session_state.get("_open_bill_next"):
@@ -3269,6 +3764,9 @@ if page == "🧾 Bill" and BILL_ON:
     bill_page()
 else:   # Bill page chhodne par Streamlit uske boxes mita deta hai - wapas aane par saved bill se dobara bharo
     st.session_state["b_for"] = None
+
+if page == "💰 Payment & Outstanding" and BILL_ON:
+    payment_page()
 
 if page == "📇 Party List":
     party_page()

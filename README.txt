@@ -66,6 +66,19 @@ LR COPIES: 1 YA 4
 BILL REMARKS
 - Bill page par "Remarks" box - bill par AMT. RECD. ke baayen chhapta hai. Khaali chhodein to kuch nahi chhapta.
 
+💰 PAYMENT & OUTSTANDING (menu mein, Saved Bills ke baad)
+- ➕ Payment entry: party chunein (uska baaki turant dikhta hai), date, amount, mode (Cash/UPI/Cheque/NEFT...), Ref No,
+  kis bill ka payment (ya "apne aap" - sabse purane baaki bill mein judta hai). Galat payment hata bhi sakte hain.
+- 📊 Party-wise Outstanding: har party ka Bill, Mila, Baaki + kitne din purana (0-30, 31-60, 61-90, 90+). Excel download.
+- 📒 Party Ledger: party ka khata - Opening, har Bill (Debit), har Payment (Credit), chalta Balance. Date se date.
+  Ledger PDF (party ko bhejne ke liye, baaki bill ki list ke saath), Excel aur Print.
+- 🧾 Bill / 🚚 Bilty-wise: har bill aur har LR ka Total, Mila, Baaki, Status (Paid / Part paid / Unpaid), din.
+  Alag list: jin LR ka bill abhi nahi bana. Excel download.
+- 💳 Payment Report: date se date, party aur mode ke hisaab se - party-wise aur mode-wise total. Excel download.
+- ⚙️ Opening Balance: software se pehle ka purana baaki party-wise ek baar daalein.
+- Bill par likha AMT. RECD. bhi "mila" mein gina jaata hai. Saved Bills ka Mila/Baaki bhi payment ke hisaab se.
+- Payment data backup (💾 Backup) mein bhi jaata hai.
+
 A4 PAR FIT
 - LR aur bill dono A4 landscape (aada) mein ek page. Lambe naam/address apne aap chhote akshar mein fit ho jaate hain,
   LR mein 8 item aur bill mein 8 LR tak koi column nahi tootta. Print karte waqt Layout: Landscape, Scale: Fit/100% rakhein.
