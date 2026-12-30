@@ -1,4 +1,5 @@
-streamlit>=1.50
+streamlit==1.69.0; python_version>="3.11"
+streamlit>=1.50,<1.69; python_version<"3.11"
 google-genai
 anthropic
 openai
