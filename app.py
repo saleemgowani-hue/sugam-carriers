@@ -1400,19 +1400,38 @@ def del_item():
             st.session_state[f"f_{p}_{n - 1}"] = ""
         st.session_state["n_items"] = n - 1
 
+def _lr_key_del(key):
+    """Edit mein LR ka number badla (ya purane number mein space tha) to purani entry hatao."""
+    sb = _sb()
+    if sb:
+        import requests
+        _chk(requests.delete(sb[0] + "/rest/v1/" + SB_TABLE, headers=sb[1], params={"lr_no": "eq." + str(key)}, timeout=20))
+    else:
+        with db() as c:
+            c.execute("delete from lr where lr_no=?", (str(key),))
+    st.cache_data.clear()
+
+
 def save_current(d, auto=False):
     """LR ko save/update karta hai. auto=True: PDF download par apne aap."""
     ss = st.session_state
     no = str(d.get("lr_no", "")).strip()
+    d = dict(d, lr_no=no)   # LR number ke aage-peeche ka space hata do
+    _old_edit = ss.get("edit_lr")
     if not no or not d["consignor"] or not d["consignee"]:
         ss["msg2"] = ("warning" if auto else "error", "LR No, Consignor aur Consignee zaroori hain" + (" - isliye LR save nahi hua." if auto else "."))
         return False
     try:
-        if lr_exists(no) and ss.get("edit_lr") != no:
+        if lr_exists(no) and _norm_no(_old_edit) != _norm_no(no):
             ss["msg2"] = ("error", f"LR {no} pehle se saved hai, naya save nahi hua. LR number badlein, ya 'Saved LR' se use edit karein.")
             return False
-        was = ss.get("edit_lr") == no
+        was = _norm_no(_old_edit) == _norm_no(no)
         lr_save(d)
+        if str(_old_edit or "").strip() and str(_old_edit) != no:   # number badla / purane mein space tha
+            try:
+                _lr_key_del(_old_edit)
+            except Exception:
+                pass
         ss["edit_lr"] = no
         ss["msg2"] = ("success", f"LR {no} " + ("update ho gaya." if was else "save ho gaya."))
         return True
@@ -2062,7 +2081,7 @@ def open_bill_cb(lr_no):
 def bill_from_form_cb(d):
     """Naya LR page se: LR save karke uska bill kholo."""
     ss = st.session_state
-    if not (_norm_no(d.get("lr_no")) in lr_numbers() and ss.get("edit_lr") == d.get("lr_no")):
+    if not (_norm_no(d.get("lr_no")) in lr_numbers() and _norm_no(ss.get("edit_lr")) == _norm_no(d.get("lr_no"))):
         if not save_current(d):
             return
     open_bill_cb(d["lr_no"])
